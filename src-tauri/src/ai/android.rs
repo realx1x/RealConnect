@@ -595,15 +595,20 @@ fi"#
             self.verify_send_state(focus, frame, recipient, text, *x, *y)?;
         } else {
             let points = tool.points();
-            let mut stable = frame.matches(&self.visual_frame(focus)?, &points);
-            // 通知横幅、页面切换动画或列表惯性可能让画面短暂变化：稍等后重新截图复核，
-            // 仍不稳定才丢弃动作。
+            let mut fresh = self.visual_frame(focus)?;
+            let mut stable = frame.matches(&fresh, &points);
+            // 通知横幅、页面切换动画或列表惯性可能让画面短暂变化：稍等后重新截图复核。
             for _ in 0..2 {
                 if stable {
                     break;
                 }
                 self.wait(700)?;
-                stable = frame.matches(&self.visual_frame(focus)?, &points);
+                fresh = self.visual_frame(focus)?;
+                stable = frame.matches(&fresh, &points);
+            }
+            // 像素只作快速通道：仍不稳定时由模型对最新截图做语义核对，确认目标仍在原位才执行。
+            if !stable {
+                stable = self.verify_action_state(focus, frame, &fresh, tool)?;
             }
             if !stable {
                 return Ok(false);
