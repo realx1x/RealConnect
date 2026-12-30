@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">RealConnect</title>
+  <desc id="desc">Two interlocking geometric links in warm white on a charcoal tile.</desc>
+  <rect x="12" y="12" width="488" height="488" rx="112" fill="#18191B"/>
+  <rect x="13" y="13" width="486" height="486" rx="111" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="2"/>
+  <g transform="rotate(-45 256 256)">
+    <!-- Open ends and a shared axis form a continuous connection mark. -->
+    <path d="M249 184H203C163.235 184 131 216.235 131 256C131 295.765 163.235 328 203 328H249V290H203C184.222 290 169 274.778 169 256C169 237.222 184.222 222 203 222H249V184Z" fill="#F3F1EB"/>
+    <path d="M263 184H309C348.765 184 381 216.235 381 256C381 295.765 348.765 328 309 328H263V290H309C327.778 290 343 274.778 343 256C343 237.222 327.778 222 309 222H263V184Z" fill="#F3F1EB"/>
+    <rect x="210" y="237" width="92" height="38" rx="19" fill="#F3F1EB"/>
+  </g>
+</svg>

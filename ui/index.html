@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RealConnect</title>
+  <script>
+    // 在首次绘制前确定主题，避免闪白/闪黑
+    (function () {
+      try {
+        const saved = localStorage.getItem("rc.theme");
+        const sys = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        document.documentElement.dataset.theme = saved === "light" || saved === "dark" ? saved : sys;
+      } catch (e) {
+        document.documentElement.dataset.theme = "dark";
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="ai.css" />
+</head>
+<body>
+  <div class="app">
+    <div class="fluted-bg" id="fluted-bg" aria-hidden="true"><div class="fluted-shade"></div></div>
+    <div class="titlebar" data-tauri-drag-region>
+      <div class="titlebar__label" data-tauri-drag-region="deep">
+        <img src="icon.svg" alt="" draggable="false" />
+        <span>RealConnect</span>
+      </div>
+      <div class="titlebar__controls" role="group" aria-label="窗口控制">
+        <button class="titlebar__button" type="button" id="window-minimize" title="最小化" aria-label="最小化">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10" /></svg>
+        </button>
+        <button class="titlebar__button" type="button" id="window-maximize" title="最大化" aria-label="最大化">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" /></svg>
+          <svg viewBox="0 0 16 16" aria-hidden="true" hidden><path d="M6 4V2h8v8h-2M3 5h8v8H3z" /></svg>
+        </button>
+        <button class="titlebar__button titlebar__button--close" type="button" id="window-close" title="关闭" aria-label="关闭">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 3 10 10M13 3 3 13" /></svg>
+        </button>
+      </div>
+    </div>
+
+    <header class="topbar glass">
+      <h2 id="devices-title">我的设备</h2>
+      <h2 id="settings-title">设置</h2>
+
+      <div class="spacer"></div>
+
+      <div class="theme-switch" id="theme-switch" title="拖动或点击切换白天 / 黑夜">
+        <div class="theme-switch__inner" id="theme-switch-inner"></div>
+      </div>
+
+      <button class="btn ghost icon" id="btn-adb" title="重启 ADB" aria-label="重启 ADB">
+        <span>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <polyline points="22.5 4 22.5 9.5 17 9.5" />
+            <path d="M20.3 14.6a8.6 8.6 0 1 1-2-8.3l4.2 3.2" />
+          </svg>
+        </span>
+      </button>
+      <button class="btn ghost icon" id="btn-settings" title="设置与操作日志" aria-label="设置">
+        <span>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 8h6.4M14.6 8H21M3 16h4.2M11.8 16H21" />
+            <circle cx="12" cy="8" r="2.3" />
+            <circle cx="9.4" cy="16" r="2.3" />
+          </svg>
+        </span>
+      </button>
+    </header>
+
+    <div class="banner" id="banner" hidden></div>
+
+    <!-- ======================= 设备视图 ======================= -->
+    <main class="view" id="view-main" aria-labelledby="devices-title">
+      <div class="devices-body">
+        <div class="deck" id="device-deck">
+          <div class="deck__rail" id="deck-rail" aria-busy="true">
+            <div class="deck-skeleton" role="status">
+              <span class="deck-card__face" aria-hidden="true"><i></i><i></i><i></i></span>
+              正在加载设备…
+            </div>
+          </div>
+
+          <div class="deck__nav" id="deck-nav">
+            <button class="deck__btn" id="deck-prev" aria-label="上一台" title="上一台" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+            </button>
+            <span class="deck__count" id="deck-count"></span>
+            <button class="deck__btn" id="deck-next" aria-label="下一台" title="下一台" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="devices-actions">
+        <div class="liquid-action">
+          <button class="btn primary" id="btn-add"><span>+ 添加设备</span></button>
+          <div class="liquid-action__surface" data-liquid-action="btn-add" hidden></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- ======================= 设置视图 ======================= -->
+    <main class="view" id="view-settings" aria-labelledby="settings-title" hidden>
+      <div class="settings-head">
+        <div class="actions">
+          <button type="button" class="btn ghost" id="btn-preferences"><span>偏好与更新</span></button>
+          <button type="button" class="btn ghost" id="btn-ai-config"><span>AI 模型</span></button>
+          <button type="button" class="btn ghost" id="btn-import"><span>导入档案</span></button>
+          <button type="button" class="btn ghost" id="btn-export"><span>导出档案</span></button>
+        </div>
+        <button class="btn ghost" id="btn-settings-back"><span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14" /></svg>
+          返回设备列表
+        </span></button>
+      </div>
+
+      <div class="settings-body">
+        <section class="card settings-panel status-card" aria-labelledby="settings-status-title">
+          <div class="settings-section-head">
+            <h3 id="settings-status-title">运行状态</h3>
+            <span class="settings-caption">当前环境</span>
+          </div>
+          <div class="st-list" id="status-list"></div>
+        </section>
+
+        <div class="settings-cols">
+          <section class="card settings-panel tools-card" aria-labelledby="settings-tools-title">
+            <div class="settings-panel-head">
+              <span class="settings-section-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M4 7h9m4 0h3M4 17h3m4 0h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></svg>
+              </span>
+              <div>
+                <h3 id="settings-tools-title">工具配置</h3>
+                <p>自动探测优先使用内置工具，也可指定自定义路径。</p>
+              </div>
+            </div>
+            <div class="settings-form">
+              <div class="settings-field">
+                <label for="s-adb">adb.exe 路径</label>
+                <glass-input><input id="s-adb" placeholder="D:\scrcpy-win64-v4.0\adb.exe" spellcheck="false" autocomplete="off" /></glass-input>
+              </div>
+              <div class="settings-field">
+                <label for="s-scrcpy">scrcpy.exe 路径</label>
+                <glass-input><input id="s-scrcpy" placeholder="D:\scrcpy-win64-v4.0\scrcpy.exe" spellcheck="false" autocomplete="off" /></glass-input>
+              </div>
+              <div class="settings-port-row">
+                <div class="settings-field">
+                  <label for="s-port">ADB 服务端口</label>
+                  <glass-input><input id="s-port" type="number" min="1024" max="65535" value="5037" aria-describedby="settings-port-hint" /></glass-input>
+                </div>
+                <p class="settings-port-hint" id="settings-port-hint">建议保留默认端口 <strong>5037</strong>。<br />修改后可能导致 scrcpy 镜像启动失败。</p>
+              </div>
+            </div>
+            <div class="settings-actions">
+              <button class="btn ghost" id="btn-autodetect" title="优先使用应用内置的 ADB 与 scrcpy"><span>自动探测</span></button>
+              <button class="btn primary" id="btn-settings-save"><span>保存设置</span></button>
+            </div>
+          </section>
+
+          <section class="card settings-panel log-card" aria-labelledby="settings-log-title">
+            <div class="log-head">
+              <div class="settings-panel-head">
+                <span class="settings-section-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="m5 7 5 5-5 5m8 0h6" /></svg>
+                </span>
+                <div>
+                  <h3 id="settings-log-title">操作日志</h3>
+                  <p>连接与操作的最近记录。</p>
+                </div>
+              </div>
+              <button class="btn ghost tiny" id="btn-clear-log"><span>清空</span></button>
+            </div>
+            <div class="log" id="log" role="region" aria-label="操作日志" tabindex="0"></div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 忙碌遮罩：点阵呼吸 + 文案 -->
+  <dialog class="veil" id="veil" aria-labelledby="veil-text">
+    <div class="veil-card">
+      <canvas class="dotgrid" id="dotgrid" width="135" height="135" aria-hidden="true"></canvas>
+      <div class="veil-text" id="veil-text" role="status">正在连接…</div>
+      <button type="button" class="btn ghost" id="veil-cancel" hidden><span>取消</span></button>
+    </div>
+  </dialog>
+
+  <!-- 设备档案编辑 -->
+  <form id="form-pair-retry" hidden></form>
+  <dialog id="dlg-device">
+    <form method="dialog" id="form-device">
+      <div class="device-dialog-head">
+        <h2 id="dlg-device-title">添加设备</h2>
+        <button type="button" class="btn ghost icon" id="btn-device-close" title="关闭" aria-label="关闭设备编辑窗口">
+          <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></span>
+        </button>
+      </div>
+      <section class="device-discovery" id="device-discovery">
+        <div class="actions">
+          <button type="button" class="btn ghost" id="btn-discover" title="查找 ADB 已识别设备和局域网服务"><span>发现设备</span></button>
+          <button type="button" class="btn ghost" id="btn-pair" aria-haspopup="dialog" aria-controls="dlg-pair" title="配对码或二维码"><span>无线配对</span></button>
+        </div>
+        <p class="discovery-status" id="device-discovery-status" role="status" aria-live="polite" hidden></p>
+        <div class="actions" id="pair-retry" hidden>
+          <glass-input>
+            <input form="form-pair-retry" id="retry-debug-port" type="number" min="1" max="65535"
+                   aria-label="无线调试主页的当前端口" placeholder="当前调试端口（可选）" />
+          </glass-input>
+          <button form="form-pair-retry" type="submit" class="btn ghost" id="btn-pair-retry"><span>重试设置固定端口</span></button>
+        </div>
+        <div class="discovery-results" id="device-discovery-results" hidden></div>
+      </section>
+      <input type="hidden" id="f-id" />
+      <div class="input-field">
+        <label for="f-name">设备名称</label>
+        <glass-input><input id="f-name" placeholder="例如 HONOR Magic8 Pro" required /></glass-input>
+      </div>
+      <div class="input-field">
+        <label for="f-serial">连接地址</label>
+        <glass-input><input id="f-serial" placeholder="100.125.34.108:5555 或 USB 序列号" required /></glass-input>
+        <small>无线填 <code>IP:端口</code>，USB 填序列号。开启或修复无线连接时使用下方固定端口。</small>
+      </div>
+      <div class="input-field">
+        <label for="f-note">备注</label>
+        <glass-input><input id="f-note" placeholder="可选" /></glass-input>
+      </div>
+
+      <div class="connect-options">
+        <div class="input-field">
+          <label for="f-port">固定无线端口</label>
+          <glass-input><input type="number" id="f-port" min="1" max="65535" required value="5555" /></glass-input>
+        </div>
+        <div class="connection-switches">
+          <label class="pxswitch"><input type="checkbox" role="switch" id="f-reconnect" /><span class="pxswitch__track"><span class="pxswitch__knob"></span></span>断线自动重连</label>
+          <label class="pxswitch" title="学习已连接手机的地址，优先 Wi-Fi，其次 Tailscale"><input type="checkbox" role="switch" id="f-route" /><span class="pxswitch__track"><span class="pxswitch__knob"></span></span>自动选择 Wi-Fi / Tailscale</label>
+        </div>
+      </div>
+      <div class="actions presets" id="presets" role="group" aria-label="画质预设">
+        <button type="button" class="btn ghost" data-preset="smooth"><span>流畅</span></button>
+        <button type="button" class="btn ghost" data-preset="balanced"><span>均衡</span></button>
+        <button type="button" class="btn ghost" data-preset="hd"><span>高清</span></button>
+      </div>
+      <div class="grid2">
+        <div class="input-field">
+          <label for="f-maxsize">最大分辨率</label>
+          <glass-input><input id="f-maxsize" type="number" min="0" value="1280" /></glass-input>
+        </div>
+        <div class="input-field">
+          <label for="f-maxfps">最大帧率</label>
+          <glass-input><input id="f-maxfps" type="number" min="0" value="60" /></glass-input>
+        </div>
+        <div class="input-field">
+          <label for="f-bitrate">码率</label>
+          <glass-input><input id="f-bitrate" value="4M" /></glass-input>
+        </div>
+        <label class="glass-select">编码
+          <select id="f-codec">
+            <div class="glass-options">
+              <option value="h264">h264</option>
+              <option value="h265">h265</option>
+              <option value="av1">av1</option>
+            </div>
+          </select>
+        </label>
+      </div>
+
+      <div class="checks" id="mirror-switches" role="group" aria-label="镜像开关"></div>
+
+      <details class="extra-options" id="extra-options">
+        <summary>其他参数</summary>
+        <glass-input><input id="f-extra" aria-label="其他 scrcpy 参数" placeholder="例如 --window-width=800" spellcheck="false" /></glass-input>
+      </details>
+
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" id="btn-device-cancel"><span>取消</span></button>
+        <button type="submit" class="btn primary" id="btn-device-save"><span>保存</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 设备详情（点卡片弹出） -->
+  <dialog id="dlg-detail" class="detail-dialog">
+    <div class="detail" id="detail"></div>
+  </dialog>
+
+  <dialog id="dlg-repair" aria-labelledby="repair-title">
+    <form id="form-repair" autocomplete="off">
+      <h2 id="repair-title">修复无线连接</h2>
+      <p class="hint" id="repair-target"></p>
+      <div class="input-field">
+        <label for="repair-debug-port">当前调试端口（可选）</label>
+        <glass-input><input type="number" id="repair-debug-port" min="1" max="65535" placeholder="留空自动查找" /></glass-input>
+        <small>使用 Tailscale 时，可填手机「无线调试」主页显示的端口。请勿填写配对端口。只用于本次修复。</small>
+      </div>
+      <p class="hint">恢复端口时 ADB 会短暂断开，请仅在可信网络使用。</p>
+      <div class="dlg-actions">
+        <div class="spacer"></div>
+        <button type="button" class="btn ghost" id="repair-cancel"><span>取消</span></button>
+        <button type="submit" class="btn primary"><span>开始修复</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-unlock" aria-labelledby="unlock-title">
+    <form id="form-unlock" autocomplete="off">
+      <div class="device-dialog-head">
+        <h2 id="unlock-title">自动解锁</h2>
+        <span class="settings-caption" id="unlock-status" role="status"></span>
+      </div>
+      <p class="hint" id="unlock-device"></p>
+      <p class="hint">保存后，手动连接或打开独立窗口时，若手机锁屏，将尝试解锁一次。再次息屏时，点镜像标题栏最小化键左侧的「一键解锁」。开机投屏、断线重连和只读投屏不触发自动解锁。</p>
+      <div class="input-field">
+        <label for="unlock-password">锁屏 PIN 码或密码</label>
+        <glass-input><input id="unlock-password" type="password" autocomplete="off" spellcheck="false" required minlength="4" maxlength="64" placeholder="4 至 64 位数字、英文、半角符号或空格" /></glass-input>
+      </div>
+      <div class="input-field">
+        <label for="unlock-confirm">再次输入</label>
+        <glass-input><input id="unlock-confirm" type="password" autocomplete="off" spellcheck="false" required minlength="4" maxlength="64" placeholder="请再次输入相同的锁屏密码" /></glass-input>
+      </div>
+      <p class="hint" id="unlock-hint"></p>
+      <p class="hint">密码仅保存在本机当前账户的 Windows 凭据管理器中，不随档案导出。能使用此账户的人也能触发解锁。</p>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost danger" id="unlock-clear"><span>清除密码</span></button>
+        <div class="spacer"></div>
+        <button type="button" class="btn ghost" id="unlock-cancel"><span>取消</span></button>
+        <button type="submit" class="btn primary" id="unlock-save"><span>保存并启用</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-library" class="library-dialog" aria-labelledby="library-title">
+    <div class="library-body">
+      <div class="device-dialog-head">
+        <h2 id="library-title"></h2>
+        <button type="button" class="btn ghost tiny" id="library-close"><span>关闭</span></button>
+      </div>
+      <div class="library-tools">
+        <button type="button" class="btn ghost" id="library-up"><span>上一级</span></button>
+        <glass-input><input type="search" id="library-search" placeholder="搜索" aria-label="搜索列表" autocomplete="off" /></glass-input>
+        <button type="button" class="btn ghost" id="library-refresh"><span>刷新</span></button>
+        <button type="button" class="btn primary" id="library-upload"><span>发送文件</span></button>
+      </div>
+      <div class="library-path" id="library-path"></div>
+      <div class="library-list" id="library-list"></div>
+      <div class="library-footer">
+        <span id="library-status" class="discovery-status" role="status"></span>
+        <button type="button" class="btn ghost tiny" id="library-prev"><span>上一页</span></button>
+        <button type="button" class="btn ghost tiny" id="library-next"><span>下一页</span></button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-ai-config" aria-labelledby="ai-config-title">
+    <form id="form-ai-config" autocomplete="off">
+      <div class="device-dialog-head">
+        <h2 id="ai-config-title">AI 模型</h2>
+        <label class="pxswitch"><input id="ai-enabled" type="checkbox" role="switch" /><span class="pxswitch__track"><span class="pxswitch__knob"></span></span>启用模型</label>
+      </div>
+      <p class="hint">使用兼容 OpenAI Chat Completions 的服务。远程地址需 HTTPS，本机可用 http://127.0.0.1:11434/v1。</p>
+      <div class="input-field">
+        <label for="ai-base">API 基础地址 · Base URL</label>
+        <glass-input><input id="ai-base" type="url" maxlength="600" required placeholder="https://example.com/v1" spellcheck="false" autocomplete="off" /></glass-input>
+      </div>
+      <div class="input-field">
+        <label for="ai-model">模型 ID</label>
+        <glass-input><input id="ai-model" maxlength="160" required spellcheck="false" placeholder="填写服务商或本机模型的完整名称" autocomplete="off" /></glass-input>
+      </div>
+      <div class="input-field" data-glass-skip>
+        <label for="ai-key">API Key</label>
+        <glass-input><input id="ai-key" type="password" autocomplete="new-password" maxlength="2048" spellcheck="false" placeholder="本机服务可留空" /></glass-input>
+      </div>
+      <p class="hint" id="ai-key-note"></p>
+      <div class="ai-box">
+        <div class="ai-row"><strong>模型能力</strong><span id="ai-capabilities"></span></div>
+        <p class="hint">先保存并启用，再测试。测试仅使用虚拟指令和合成图片，可能产生少量费用。多步任务需要识图和结构化操作能力。</p>
+        <p id="ai-endpoint" class="ai-destination"></p>
+      </div>
+      <p class="ai-message" id="ai-config-message" role="status"></p>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost danger" id="ai-forget"><span>清除密钥</span></button>
+        <button type="button" class="btn ghost" id="ai-probe"><span>测试能力</span></button>
+        <div class="spacer"></div>
+        <button type="button" class="btn ghost" id="ai-config-close"><span>关闭</span></button>
+        <button type="submit" class="btn primary" id="ai-save"><span>保存</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-ai" aria-labelledby="ai-title">
+    <div class="ai-panel">
+      <div class="device-dialog-head">
+        <div class="ai-row ai-heading">
+          <span class="ai-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 3c1 6 2 8 8 9-6 1-7 3-8 9-1-6-2-8-8-9 6-1 7-3 8-9Zm9-1v6m-3-3h6"/></svg></span>
+          <div><h2 id="ai-title">AI 助手</h2><p id="ai-device"></p></div>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn ghost tiny" id="ai-configure"><span>模型配置</span></button>
+          <button type="button" class="btn ghost tiny" id="ai-close"><span>关闭</span></button>
+        </div>
+      </div>
+      <div class="ai-body">
+        <div id="ai-compose">
+          <div class="ai-row ai-split">
+            <label for="ai-goal">告诉助手你想做什么</label>
+            <span class="ai-badge" id="ai-model-state"></span>
+          </div>
+          <textarea id="ai-goal" maxlength="500" autocomplete="off" spellcheck="false" rows="3" placeholder="例如，打开微信，找到文件传输助手，输入 123 并发送。" data-glass-skip></textarea>
+          <div class="ai-row ai-split ai-subtitle"><strong>快捷任务</strong><small id="ai-shortcut-note"></small></div>
+          <div class="actions ai-shortcuts" id="ai-shortcuts">
+            <button class="btn ghost tiny" data-shortcut="screen"><span>识别当前页面</span></button>
+            <button class="btn ghost tiny" data-shortcut="info"><span>设备概况</span></button>
+            <button class="btn ghost tiny" data-shortcut="battery"><span>电池状态</span></button>
+            <button class="btn ghost tiny" data-shortcut="storage"><span>剩余容量</span></button>
+            <button class="btn ghost tiny" data-shortcut="readDark"><span>查询深色模式</span></button>
+            <button class="btn ghost tiny" data-shortcut="lowBattery" data-requires-control><span>低电量时打开设置</span></button>
+            <button class="btn ghost tiny" data-shortcut="wechat" data-requires-control><span>检查微信通知</span></button>
+            <button class="btn ghost tiny" data-shortcut="darkOn" data-requires-control><span>开启深色模式</span></button>
+            <button class="btn ghost tiny" data-shortcut="darkOff" data-requires-control><span>关闭深色模式</span></button>
+          </div>
+          <div class="ai-row ai-split ai-permission">
+            <div>
+              <strong id="ai-permission-title">助手权限</strong>
+              <small id="ai-permission-note" role="status"></small>
+            </div>
+            <div class="segmented" id="ai-permission" role="radiogroup" aria-labelledby="ai-permission-title" aria-describedby="ai-permission-note">
+              <label><input type="radio" name="ai-permission" id="ai-ask" checked /><span>请求批准</span></label>
+              <label><input type="radio" name="ai-permission" id="ai-full-control" /><span>完全控制</span></label>
+            </div>
+          </div>
+          <div class="ai-box">
+            <p class="ai-destination" id="ai-target"></p>
+            <p class="hint" id="ai-help"></p>
+          </div>
+        </div>
+        <section id="ai-run" hidden>
+          <div class="ai-row ai-split"><strong id="ai-task"></strong><span id="ai-phase" class="ai-badge"></span></div>
+          <p class="ai-destination" id="ai-bound"></p>
+          <ol id="ai-history"></ol>
+          <div class="ai-box" id="ai-result" role="status" aria-live="polite"></div>
+          <section class="ai-box" id="ai-review" hidden>
+            <div class="ai-row ai-split"><strong id="ai-question"></strong><small id="ai-expiry"></small></div>
+            <p id="ai-detail"></p>
+            <img id="ai-preview" alt="本次操作预览，按回车或点击可切换大小" role="button" tabindex="0" aria-expanded="false" data-glass-skip hidden />
+            <div class="actions" id="ai-choices"></div>
+          </section>
+          <p class="ai-destination" id="ai-usage"></p>
+        </section>
+        <p id="ai-error" role="alert" class="ai-message"></p>
+      </div>
+      <div class="ai-row ai-split ai-footer">
+        <small id="ai-footnote">主屏 · 单设备 · 随时接管</small>
+        <div class="actions">
+          <button class="btn ghost" id="ai-pause" hidden><span>暂停</span></button>
+          <button class="btn ghost" id="ai-resume" hidden><span>继续</span></button>
+          <button class="btn ghost" id="ai-take" hidden><span>我来接管</span></button>
+          <button class="btn danger" id="ai-stop" hidden><span>停止</span></button>
+          <button class="btn ghost" id="ai-again" hidden><span>新任务</span></button>
+          <button class="btn primary" id="ai-go"><span>开始任务</span></button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-preferences" aria-labelledby="preferences-title">
+    <form id="form-preferences">
+      <div class="device-dialog-head">
+        <h2 id="preferences-title">偏好与更新</h2>
+        <span id="app-version" class="settings-caption"></span>
+      </div>
+      <div class="checks">
+        <label class="pxswitch"><input type="checkbox" role="switch" id="s-tray" /><span class="pxswitch__track"><span class="pxswitch__knob"></span></span>最小化到托盘</label>
+        <label class="pxswitch"><input type="checkbox" role="switch" id="s-autostart" /><span class="pxswitch__track"><span class="pxswitch__knob"></span></span>开机自启</label>
+      </div>
+      <label class="glass-select">启动后自动投屏
+        <select id="s-startup"><div class="glass-options" id="startup-options"></div></select>
+      </label>
+      <p class="hint">左键单击托盘图标可恢复窗口，右键可退出。关闭主窗口会退出应用。</p>
+      <div class="mirror-caption">
+        <label class="pxswitch"><input type="checkbox" role="switch" id="s-caption-custom" aria-controls="s-caption-color" /><span class="pxswitch__track"><span class="pxswitch__knob"></span></span>自定义镜像标题栏颜色</label>
+        <label class="mirror-caption__color">
+          <span id="s-caption-value"></span>
+          <input type="color" id="s-caption-color" aria-label="镜像标题栏背景色" />
+        </label>
+      </div>
+      <div class="preference-rule"></div>
+      <div class="checks">
+        <label class="pxswitch"><input type="checkbox" role="switch" id="s-auto-update" /><span class="pxswitch__track"><span class="pxswitch__knob"></span></span>启动时检查更新</label>
+        <label class="pxswitch"><input type="checkbox" role="switch" id="s-auto-install" /><span class="pxswitch__track"><span class="pxswitch__knob"></span></span>空闲时自动安装</label>
+      </div>
+      <div class="input-field">
+        <label for="s-update-url">更新地址</label>
+        <glass-input><input type="url" id="s-update-url" placeholder="https://example.com/latest.json" spellcheck="false" autocomplete="off" /></glass-input>
+      </div>
+      <div class="input-field">
+        <label for="s-update-key">Tauri 签名公钥</label>
+        <glass-input><input id="s-update-key" placeholder="粘贴 .pub 公钥文件的完整内容" spellcheck="false" autocomplete="off" /></glass-input>
+      </div>
+      <p class="hint" id="update-status" role="status">填写可信的 HTTPS 更新源和公钥后保存。安装前会请求确认并验证签名。</p>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" id="btn-check-update"><span>检查更新</span></button>
+        <div class="spacer"></div>
+        <button type="button" class="btn ghost" id="preferences-cancel"><span>取消</span></button>
+        <button type="submit" class="btn primary" id="preferences-save"><span>保存</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 通用二次确认 -->
+  <dialog id="dlg-confirm">
+    <form method="dialog" id="form-confirm">
+      <h2 id="confirm-title">确认操作</h2>
+      <p class="hint" id="confirm-message"></p>
+      <div class="dlg-actions">
+        <div class="spacer"></div>
+        <button type="button" class="btn ghost" id="btn-confirm-cancel"><span>取消</span></button>
+        <button type="submit" class="btn primary"><span id="confirm-ok-text">确认</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 无线配对 -->
+  <dialog id="dlg-pair" aria-labelledby="pair-title">
+    <form method="dialog" id="form-pair">
+      <h2 id="pair-title">无线配对</h2>
+      <div class="segmented" id="pair-modes" role="radiogroup" aria-label="配对方式">
+        <label><input type="radio" name="pair-mode" id="pair-mode-code" aria-controls="pair-code-panel" checked /><span>配对码</span></label>
+        <label><input type="radio" name="pair-mode" id="pair-mode-qr" aria-controls="pair-qr-panel" /><span>二维码</span></label>
+      </div>
+      <fieldset id="pair-code-panel">
+        <p class="hint">配对端口和 6 位码来自手机「使用配对码配对设备」弹窗，调试端口来自「无线调试」主页。使用 Tailscale 时，IP 填手机的 Tailscale IP。</p>
+        <p class="hint" id="pair-status" role="status" aria-live="polite" hidden></p>
+        <label class="glass-select" id="p-services-label" hidden>发现的配对设备
+          <select id="p-services"><div class="glass-options" id="p-services-options"></div></select>
+        </label>
+        <div class="input-field">
+          <label for="p-addr">配对地址（IP:配对端口）</label>
+          <glass-input><input id="p-addr" placeholder="例如 100.100.10.20:37123" required /></glass-input>
+        </div>
+        <div class="grid2">
+          <div class="input-field">
+            <label for="p-code">配对码</label>
+            <glass-input><input id="p-code" placeholder="6 位数字" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required /></glass-input>
+          </div>
+          <div class="input-field">
+            <label for="p-debug-port">当前调试端口（可选）</label>
+            <glass-input><input id="p-debug-port" type="number" min="1" max="65535" placeholder="留空则自动发现" /></glass-input>
+          </div>
+        </div>
+      </fieldset>
+      <div id="pair-qr-panel" hidden>
+        <p class="hint">手机与电脑连接同一局域网。在手机「无线调试」中点「使用二维码配对设备」，扫描下方二维码。</p>
+        <div class="pair-qr-view">
+          <img id="pair-qr-image" alt="无线调试配对二维码" hidden />
+          <p class="discovery-status" id="pair-qr-status" role="status"></p>
+        </div>
+      </div>
+      <p class="hint">配对后将连接手机的 ADB TCP 端口 <span id="pair-target-port"></span>，必要时开启此端口。请仅在可信网络使用。</p>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" id="btn-mdns"><span>发现服务</span></button>
+        <button type="button" class="btn ghost" id="btn-pair-qr-refresh" hidden><span>刷新二维码</span></button>
+        <div class="spacer"></div>
+        <button type="button" class="btn ghost" id="btn-pair-cancel"><span>取消</span></button>
+        <button type="submit" class="btn primary" id="btn-pair-submit"><span>配对</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="feedback" role="status" aria-live="polite" popover="manual"></div>
+  <script src="features.js"></script>
+  <script src="ai.js"></script>
+  <script src="app.js"></script>
+  <script type="module" src="liquid-actions.js"></script>
+  <script type="module" src="glass-buttons.js"></script>
+  <script type="module" src="glass-select.js"></script>
+  <script type="module" src="glass-input.js"></script>
+</body>
+</html>
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,98 @@
+#dlg-ai-config { width: 510px; max-height: 90vh; }
+#dlg-ai { width: 640px; }
+.ai-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: min(740px, 90vh);
+}
+.ai-panel > .device-dialog-head { padding: 19px 22px 16px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.ai-panel .device-dialog-head .actions { flex-shrink: 0; }
+.ai-panel p, #dlg-ai-config p { margin: 0; overflow-wrap: anywhere; }
+.ai-body { padding: 18px 22px; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+.ai-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ai-split { justify-content: space-between; }
+.ai-heading > div { min-width: 0; }
+#ai-device { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; color: var(--muted); font-size: 12px; }
+.ai-logo {
+  display: grid; place-items: center; flex: 0 0 38px; height: 38px;
+  color: var(--accent-text); background: var(--accent); border-radius: 12px;
+}
+.ai-logo svg { height: 23px; width: 23px; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.ai-badge {
+  border-radius: 99px; background: var(--surface-3); font-size: 11.5px; font-weight: 500;
+  padding: 4px 10px; color: var(--text-2); flex-shrink: 0;
+  max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#ai-phase[data-phase="waiting"], #ai-phase[data-phase="partial"], #ai-phase[data-phase="paused"] { color: var(--warn); }
+#ai-phase:is([data-phase="complete"], [data-phase="interpreted"], [data-phase="visual_done"]) { color: var(--ok); }
+#ai-phase[data-phase="failed"], #ai-error, .ai-message[data-error] { color: var(--err); }
+.ai-body strong, .ai-box strong, .ai-panel label[for="ai-goal"] { color: var(--text); font-size: 13px; font-weight: 600; }
+.ai-subtitle { margin: 17px 0 10px; }
+#ai-goal {
+  resize: vertical; width: 100%; min-height: 76px; max-height: 170px; display: block; margin-top: 9px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2);
+  font: inherit; line-height: 1.6; padding: 11px 13px; color: var(--text); user-select: text;
+}
+#ai-goal:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+.ai-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 10px;
+}
+.ai-shortcuts .btn > span { padding: 7px 8px; font-size: 12px; }
+.ai-shortcuts .btn:disabled { opacity: .6; }
+.ai-permission { margin: 18px 0 14px; flex-wrap: wrap; }
+.ai-permission small { display: block; margin-top: 3px; }
+.ai-permission .segmented { flex: 0 1 240px; max-width: 100%; }
+.ai-box { border-radius: 12px; padding: 13px 15px; border: 1px solid var(--border); background: var(--surface-2); }
+.ai-box .hint { margin-top: 5px; }
+.ai-destination, #ai-capabilities { font-size: 12px; color: var(--text-2); line-height: 1.65; overflow-wrap: anywhere; }
+#ai-endpoint, #ai-usage, #ai-bound { margin-top: 8px; user-select: text; font-variant-numeric: tabular-nums; }
+.ai-message { color: var(--text-2); font-size: 12px; line-height: 1.65; white-space: pre-line; }
+.ai-message:empty { display: none; }
+#ai-error:not(:empty) { margin-top: 10px; }
+.ai-footer { padding: 14px 22px 18px; border-top: 1px solid var(--border); flex-wrap: wrap; flex-shrink: 0; }
+#ai-task { font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
+#ai-history { margin: 16px 0; list-style: none; padding: 0; }
+#ai-history:empty { display: none; }
+#ai-history li {
+  padding: 0 0 12px 19px; margin-left: 5px; font-size: 12.5px; color: var(--text-2);
+  line-height: 1.45; position: relative; overflow-wrap: anywhere;
+}
+#ai-history li::before {
+  content: ""; width: 7px; height: 7px; border-radius: 50%; position: absolute; top: 5px; left: -3px;
+  background: var(--accent-border);
+}
+#ai-history li:not(:last-child)::after {
+  content: ""; width: 1px; position: absolute; left: 0; top: 15px; bottom: -2px; background: var(--border-strong);
+}
+#ai-history li:last-child { padding-bottom: 0; }
+#ai-review, #ai-result { margin-top: 16px; }
+#ai-review { border-color: var(--accent-border); }
+#ai-detail, #ai-result { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; user-select: text; line-height: 1.75; }
+#ai-result.ai-reply {
+  display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 7px;
+  padding: 15px 18px 17px; white-space: normal; font-size: 14px; line-height: 1.7;
+  color: var(--text-2); font-variant-numeric: tabular-nums;
+}
+.ai-reply > * { margin: 0; }
+.ai-reply-caption { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 500; }
+.ai-reply-caption::after { content: ""; height: 1px; flex: 1; background: var(--border); }
+.ai-reply-caption + p { color: var(--text); }
+.ai-reply p { white-space: pre-line; }
+.ai-reply h3 { margin-top: 7px; font-size: 14px; line-height: 1.5; font-weight: 600; color: var(--text); }
+#ai-result.ai-reply strong { font-size: inherit; color: var(--text); font-weight: 600; }
+.ai-reply :is(ul, ol) { padding-inline-start: 1.5em; margin-bottom: 0; }
+.ai-reply li { padding-inline-start: 2px; }
+.ai-reply li::marker { color: var(--muted); }
+.ai-reply li + li, .ai-reply li > :is(ul, ol) { margin-top: 5px; }
+.ai-reply blockquote { border-left: 3px solid var(--accent-border); padding-left: 12px; }
+.ai-reply pre { padding: 10px 12px; border-radius: 8px; white-space: pre-wrap; font: 13px/1.6 "Cascadia Code", Consolas, monospace; }
+.ai-reply pre, .ai-reply code { background: var(--surface-3); color: var(--text); }
+.ai-reply hr { border: 0; border-top: 1px solid var(--border); margin: 5px 0; }
+#ai-detail { margin-top: 5px; color: var(--text-2); }
+#ai-expiry { flex-shrink: 0; color: var(--warn); }
+#ai-choices { margin-top: 14px; }
+#ai-preview { display: block; max-width: 100%; max-height: min(310px, 38vh); margin: 12px auto 0; border-radius: 8px; cursor: zoom-in; }
+#ai-preview[aria-expanded="true"] { max-height: none; cursor: zoom-out; }
+#ai-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

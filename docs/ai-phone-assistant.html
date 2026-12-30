@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>RealConnect · AI 助手交互原型</title>
+<style>
+  :root {
+    color-scheme:light; --bg:#f4f4f4; --surface:#fff; --sub:#f7f7f7; --line:#e6e6e6;
+    --ink:#191919; --muted:#686868; --ok:#13754f; --soft:#e7f6ee; --warn:#94500c;
+    --wait:#fff3db; --danger:#b12d27; --dots:#d5d5d5; --lift:0 18px 60px #0000000a;
+  }
+  :root[data-dark] {
+    color-scheme:dark; --bg:#101010; --surface:#191919; --sub:#232323; --line:#363636;
+    --ink:#ededed; --muted:#acacac; --ok:#82d7aa; --soft:#173527; --warn:#f2be76;
+    --wait:#3c2c1a; --danger:#ff968c; --dots:#383838; --lift:0 18px 60px #0003;
+  }
+  * { box-sizing:border-box }
+  [hidden] { display:none !important }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.6 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif }
+  h1,h2,h3,p,ol { margin:0 }
+  button,select { font:inherit; color:inherit; cursor:pointer }
+  button { border:1px solid var(--line); background:var(--surface); border-radius:12px; padding:9px 15px; display:inline-flex; align-items:center; justify-content:center; gap:7px; font-weight:550; transition:background .16s,transform .16s }
+  button:hover:enabled { background:var(--sub); transform:translateY(-1px) }
+  button:active:enabled { transform:translateY(1px) }
+  button:focus-visible,select:focus-visible { outline:3px solid var(--ok); outline-offset:3px }
+  button:disabled { opacity:.5; cursor:default }
+  button.primary { background:var(--ink); color:var(--surface); border-color:var(--ink) }
+  button.primary:hover:enabled { background:var(--ink); opacity:.88 }
+  button.flat { border-color:transparent; background:transparent; font-size:13px; padding:7px 9px }
+  button.danger { color:var(--danger) }
+  button.circle { width:39px; height:39px; border-radius:50%; padding:0 }
+  svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0 }
+  .row,.bar,.mark,.device,.chip,.tools,.info,.kicker,.actions { display:flex; align-items:center; gap:10px }
+  .bar,.device,.info,.kicker { justify-content:space-between }
+  .wrap { width:min(1110px,calc(100% - 60px)); margin:auto; padding:26px 0 20px }
+  .bar { margin-bottom:26px }
+  .mark { font-size:17px; font-weight:650; letter-spacing:-.3px }
+  .mark svg { width:31px; height:31px; color:var(--surface); background:var(--ink); padding:6px; border-radius:10px }
+  .slash { color:var(--muted); font-weight:400; padding:0 4px }
+  .tools button { height:39px; font-size:13px }
+  .chip { width:fit-content; padding:4px 10px; border-radius:30px; font-size:12px; line-height:1.6; color:var(--muted); background:var(--sub); gap:6px; white-space:nowrap; font-weight:500 }
+  .ok { color:var(--ok); background:var(--soft) }
+  .warn { color:var(--warn); background:var(--wait) }
+  .dot { width:7px; height:7px; background:currentColor; border-radius:50% }
+  .board { display:grid; grid-template-columns:40% 1fr; background:var(--surface); border:1px solid var(--line); border-radius:26px; overflow:hidden; box-shadow:var(--lift) }
+  .stage { position:relative; padding:25px 26px 18px; background-color:var(--sub); border-right:1px solid var(--line); display:flex; flex-direction:column; justify-content:space-between; align-items:center; isolation:isolate }
+  .stage::before { content:""; position:absolute; z-index:-1; inset:0; background:radial-gradient(var(--dots) .85px,transparent 1px) 50% 50%/14px 14px; mask-image:linear-gradient(transparent,#000 22%,#000 78%,transparent) }
+  .device { align-self:stretch }
+  .device b { font-size:14px; font-weight:600 }
+  .caption,.muted { color:var(--muted); font-size:13px; font-weight:400 }
+  .caption { text-align:center; font-size:12px; letter-spacing:.05em }
+  .phone { position:relative; width:239px; height:476px; flex-shrink:0; border-radius:39px; border:7px solid #161616; box-shadow:0 0 0 1.5px #777,0 1px 2px 3px #0001,0 24px 42px -16px #0005; margin:25px auto }
+  .phone::after { content:""; position:absolute; width:3px; height:52px; border-radius:0 4px 4px 0; top:98px; right:-11px; background:#555 }
+  .screen { --paper:#f1f1f4; --card:#fff; --fg:#18191d; --dim:#696971; --edge:#ededee; height:100%; border-radius:31px; overflow:hidden; background:var(--paper); color:var(--fg); font-size:12px; transition:background .35s,color .35s }
+  .screen.night { --paper:#0c0c0e; --card:#202024; --fg:#fafafa; --dim:#b5b5ba; --edge:#363638 }
+  .system { display:flex; align-items:center; justify-content:space-between; padding:10px 17px 6px; font-size:10px; font-weight:600 }
+  .system i { background:#121212; position:absolute; left:calc(50% - 5px); top:12px; width:10px; height:10px; border-radius:50% }
+  .system svg { width:36px; height:11px }
+  .gesture { position:absolute; width:68px; height:3px; bottom:7px; left:calc(50% - 34px); border-radius:6px; background:var(--fg) }
+  #mobile { padding:5px 12px }
+  #mobile h2 { font-size:20px; font-weight:600; padding:10px 3px 14px; line-height:1.45 }
+  .phone-row,.phone-group { background:var(--card) }
+  .phone-group { margin-bottom:10px; border-radius:14px; padding:0 11px }
+  .phone-row { min-height:43px; display:flex; align-items:center; justify-content:space-between; gap:7px; padding:8px 0; line-height:1.45; position:relative }
+  .phone-row + .phone-row { border-top:1px solid var(--edge) }
+  .phone-row small,.screen .note { display:block; color:var(--dim); font-size:10px; margin-top:3px; line-height:1.6 }
+  .screen .note { padding:0 5px }
+  .phone-row b { font-size:17px; color:var(--dim); font-weight:400 }
+  .phone-row.focus::after { content:""; position:absolute; inset:0 -9px; border:1.5px dashed #179264; border-radius:12px; pointer-events:none }
+  .toggle { display:block; flex:none; background:#c7c7cb; border-radius:30px; height:18px; width:31px; padding:2px }
+  .toggle::before { content:""; display:block; background:white; width:14px; height:14px; border-radius:50%; box-shadow:0 1px 2px #0002 }
+  .toggle.on { background:#18835a }
+  .toggle.on::before { margin-left:13px }
+  .avatar { width:38px; height:38px; background:#e6f3ea; color:#167752; border-radius:12px; display:grid; place-items:center; font-size:16px; margin:auto auto 5px }
+  .appearance { display:flex; justify-content:space-around; padding:16px 0 12px; text-align:center; gap:10px; font-size:11px }
+  .mini { width:48px; height:71px; margin:0 auto 6px; background:#e9e9ee; border-radius:8px; padding:10px 5px; border:1px solid #a7a7af44 }
+  .mini i { background:#fff; display:block; height:9px; border-radius:3px; margin-bottom:4px }
+  .mini i:first-child { height:17px }
+  .mini.dark { background:#131315 }
+  .mini.dark i { background:#3d3d41 }
+  .mini.current { outline:2px solid #18835a; outline-offset:2px }
+  .brightness { height:6px; background:linear-gradient(90deg,#858589 51%,var(--edge) 51%); border-radius:4px; width:100%; margin:4px 0 12px }
+  .panel { display:flex; flex-direction:column; padding:31px 36px 25px; min-width:0; min-height:620px }
+  .kicker { gap:6px; margin-bottom:9px }
+  .kicker h2 { font-size:13px; color:var(--muted); font-weight:500 }
+  .tabs { display:flex; gap:5px; align-items:center; flex-wrap:wrap; margin:0 0 22px }
+  .tabs button { font-size:13px; border-radius:20px; padding:6px 14px; font-weight:500 }
+  .tabs [aria-pressed=true] { background:var(--ink); color:var(--surface); border-color:var(--ink) }
+  .tabs [aria-pressed=true]:hover:enabled { background:var(--ink) }
+  h1 { font-size:clamp(21px,2.2vw,27px); letter-spacing:-.55px; font-weight:650; line-height:1.5 }
+  #scope { margin:6px 0 19px; min-height:21px }
+  ol { padding:0; list-style:none }
+  li { display:flex; position:relative; gap:13px; min-height:62px; line-height:1.5 }
+  li::before { content:""; position:absolute; width:1px; top:28px; bottom:3px; background:var(--line); left:12px }
+  li:last-child::before { display:none }
+  li .num { width:25px; height:25px; flex:none; display:grid; place-items:center; border-radius:50%; font:12px Consolas,monospace; background:var(--sub); color:var(--muted); border:1px solid var(--line) }
+  li strong { font-size:14px; font-weight:600 }
+  li p { font-size:12px; color:var(--muted); margin:3px 0 10px }
+  li.active .num { background:var(--ink); border-color:var(--ink); color:var(--surface) }
+  li.done .num { color:var(--ok); background:var(--soft); border:none; font-weight:bold; font-size:14px }
+  li.future strong { color:var(--muted); font-weight:500 }
+  .decision { background:var(--sub); padding:15px 17px; border-radius:16px; border:1px solid var(--line); margin-top:auto }
+  .decision h3 { font-size:15px; line-height:1.45; font-weight:600 }
+  .decision p { margin-top:4px; font-size:13px; color:var(--muted) }
+  .actions { margin-top:13px; flex-wrap:wrap; gap:7px }
+  .actions button { padding:8px 13px; font-size:13px }
+  #batteryInput { display:flex; align-items:center; gap:8px; margin-top:10px; flex-wrap:wrap; font-size:12px; color:var(--muted) }
+  #batteryInput select,#permission { width:auto; padding:5px 8px; background:var(--surface); color:var(--ink); font-size:13px }
+  .info { gap:7px; margin-top:16px; min-height:32px; flex-wrap:wrap }
+  #usage { font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums }
+  #controls { display:flex; align-items:center; gap:2px; flex-wrap:wrap }
+  #crop { display:flex; justify-content:space-between; align-items:center; max-width:290px; background:#fff; color:#18191d; font-size:13px; margin:10px 0 4px; padding:9px 13px; border-radius:9px; border:1px dashed #aaa }
+  footer { margin:16px 0; text-align:center; font-size:12px; color:var(--muted) }
+  dialog { background:var(--surface); color:var(--ink); width:min(435px,92%); border:1px solid var(--line); padding:25px; border-radius:20px; box-shadow:0 22px 70px #0003 }
+  dialog::backdrop { background:#0005; backdrop-filter:blur(4px) }
+  dialog h2 { font-size:20px }
+  dialog label { display:block; font-size:13px; margin:16px 0 5px }
+  select,.sample { display:block; width:100%; border:1px solid var(--line); background:var(--sub); padding:10px 12px; border-radius:10px }
+  .sample { font:13px/1.6 Consolas,monospace; overflow-wrap:anywhere }
+  #probeResult { color:var(--ok); margin-top:12px; font-size:13px }
+  @media (max-width:930px) {
+    .wrap { width:calc(100% - 32px) }
+    .panel { padding:23px }
+    .stage { padding:22px 14px }
+    .board { grid-template-columns: minmax(280px,35%) 1fr }
+    .device { flex-wrap:wrap }
+  }
+  @media (max-width:730px) {
+    .wrap { width:calc(100% - 22px); padding-top:14px }
+    .bar { margin-bottom:14px; flex-wrap:wrap }
+    .bar .mark { font-size:15px; gap:5px }
+    .bar .mark svg { width:26px; height:26px }
+    .tools { gap:6px }
+    .tools button { padding:6px 9px; height:33px; font-size:12px }
+    .tools .circle { width:33px }
+    .board { display:flex; flex-direction:column }
+    .panel { padding:20px 16px; min-height:0 }
+    .stage { padding:12px 16px 0; flex-direction:row; border-right:0; border-bottom:1px solid var(--line); height:222px; overflow:hidden; align-items:start }
+    .device { flex-direction:column; align-items:flex-start; padding-top:21px; justify-content:flex-start }
+    .device .row { gap:4px; flex-wrap:wrap }
+    .device .row svg { display:none }
+    .device b { font-size:12px }
+    .caption { display:none }
+    .phone { margin:0 -38px 0 -40px; transform:scale(.64); transform-origin:top center }
+    .tabs button { font-size:12px; padding:6px 10px }
+    .tabs { margin-bottom:16px }
+    h1 { font-size:20px }
+  }
+  @media (prefers-reduced-motion:reduce) { * { transition:none!important } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <div class="mark">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15 15 9m-5 1 4-4a4 4 0 1 1 6 6l-4 4m-2-2-4 4a4 4 0 1 1-6-6l4-4"/></svg>
+      RealConnect <span class="slash">/</span> AI 助手 <span class="chip">离线原型</span>
+    </div>
+    <div class="tools">
+      <button id="configure"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>模型配置</button>
+      <button id="theme" class="circle" aria-label="切换原型明暗主题" title="切换原型明暗主题"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg></button>
+    </div>
+  </header>
+  <main class="board">
+    <section class="stage" aria-label="模拟手机主屏">
+      <div class="device">
+        <div class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M10 19h4"/></svg><b>HONOR Magic8 Pro</b></div>
+        <span class="chip ok"><i class="dot"></i>USB 模拟连接</span>
+      </div>
+      <div class="phone">
+        <div class="screen" id="screen">
+          <div class="system">09:41<i></i><svg viewBox="0 0 38 11" aria-hidden="true"><path d="M1 9V7m3 2V5m3 4V3m3 6V1m3 2q5-4 10 0m-8 3q3-3 6 0m-3 3h.1"/><rect x="26" y="2" width="10" height="7" rx="1"/><path d="M28.5 5.5h5" stroke-width="3"/></svg></div>
+          <div id="mobile"></div><div class="gesture"></div>
+        </div>
+      </div>
+      <p class="caption">主屏预览 · 仅显示模拟数据</p>
+    </section>
+    <section class="panel" aria-label="任务演示">
+      <div class="kicker"><h2>选择示例任务</h2><span id="status" class="chip">准备就绪</span></div>
+      <div class="tabs" id="tabs">
+        <button data-task="dark" aria-pressed="true">修改外观</button>
+        <button data-task="notify" aria-pressed="false">查看通知</button>
+        <button data-task="battery" aria-pressed="false">电量条件</button>
+        <button data-task="vision" aria-pressed="false">识图辅助</button>
+      </div>
+      <h1 id="goal"></h1>
+      <p class="muted" id="scope"></p>
+      <label class="row muted">助手权限
+        <select id="permission"><option value="ask">请求批准</option><option value="full">完全控制</option></select>
+      </label>
+      <ol id="steps" aria-label="执行步骤"></ol>
+      <div class="decision">
+        <div aria-live="polite" aria-atomic="true">
+          <h3 id="title"></h3><p id="detail"></p>
+        </div>
+        <div id="crop" hidden><span>允许通知</span><span class="toggle on" aria-label="开启"></span></div>
+        <div id="batteryInput" hidden>
+          <label for="level">模拟电池状态</label>
+          <select id="level">
+            <option value="23">23% · 正在放电</option>
+            <option value="30">30% · 正在放电</option>
+            <option value="68">68% · 正在放电</option>
+            <option value="charging">23% · 正在充电</option>
+          </select>
+        </div>
+        <div id="actions" class="actions"></div>
+      </div>
+      <div class="info">
+        <span id="usage"></span>
+        <div id="controls"></div>
+      </div>
+    </section>
+  </main>
+  <footer>离线交互原型 · 所有步骤均为模拟，不连接手机，不调用模型，不收集密钥。</footer>
+</div>
+<dialog id="config" aria-labelledby="configTitle">
+  <div class="bar" style="margin-bottom:9px">
+    <h2 id="configTitle">模型配置</h2><button id="close" class="circle" aria-label="关闭">✕</button>
+  </div>
+  <p class="muted">选择一种模拟服务查看能力差异。这里没有真实的密钥输入框。</p>
+  <label for="provider">服务类型 · Chat Completions 兼容</label>
+  <select id="provider">
+    <option value="cloud">云端 · 视觉与工具调用</option>
+    <option value="text">云端 · 文本与工具调用</option>
+    <option value="local">本机 · 视觉与工具调用</option>
+  </select>
+  <label>API 地址与模型 ID</label><div class="sample" id="endpoint"></div>
+  <label>API Key</label><div class="sample" id="key"></div>
+  <p class="muted" style="margin-top:10px">正式版将使用 Windows 凭据管理器。测试能力仅发送合成样本。</p>
+  <p aria-live="polite" id="probeResult"></p>
+  <div class="actions">
+    <button id="probe">模拟测试能力</button><button class="primary" id="apply">用于本次演示</button>
+  </div>
+</dialog>
+<noscript>请使用启用 JavaScript 的浏览器查看离线交互原型。</noscript>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const tasks = {
+  dark: {
+    goal:"帮我把手机调成深色模式",
+    scope:"进入显示设置，按当前权限修改深色模式。",
+    plan:"将打开系统显示设置",
+    steps:[
+      ["打开显示设置","只操作当前手机的主屏"],
+      ["读取深色模式开关","已经开启时直接结束，无需重复点击"],
+      ["开启深色模式","仅将深色模式从关闭改为开启"],
+      ["重新读取开关","核实设置后报告结果"]
+    ]
+  },
+  notify: {
+    goal:"微信通知开着吗？别修改设置",
+    scope:"允许打开系统通知设置，只读取总开关，不进入聊天页面。",
+    plan:"将查看微信的系统通知权限",
+    steps:[
+      ["定位应用","在本机确认微信及当前 Android 用户"],
+      ["直达应用通知设置","核对页面标题和对应的应用"],
+      ["读取总开关","在手机控件信息中区分总开关和通知类别"],
+      ["核对结果","只报告系统权限，不推断消息能否送达"]
+    ]
+  },
+  battery: {
+    goal:"低于 30% 且在放电，就打开省电设置",
+    scope:"只查看页面，别开启省电模式。电池数据留在本机。",
+    plan:"调整电量，查看不同的执行结果",
+    steps:[
+      ["读取电池状态","在本机同时读取电量和充电状态"],
+      ["核对两个条件","电量严格小于 30% 且正在放电"],
+      ["按条件决定是否打开设置","条件不满足时保留当前画面"],
+      ["报告结果","没有授予切换省电模式的权限"]
+    ]
+  },
+  vision: {
+    goal:"这个页面上的通知开关是开还是关？",
+    scope:"模拟无控件标签的页面。只读图，不点击任何开关。",
+    plan:"根据当前画面识别通知开关",
+    steps:[
+      ["核实允许查看的页面","确认当前为微信的系统通知设置"],
+      ["获取画面","本例仅展示开关所在区域"],
+      ["自动提交图片","发送给所选的示例模型，无需单独批准"],
+      ["展示识图判断","缺少控件证据时由用户核对"]
+    ]
+  }
+};
+const profiles = {
+  cloud:{host:"https://model.example/v1",model:"demo-vision",vision:true},
+  text:{host:"https://model.example/v1",model:"demo-text",vision:false},
+  local:{host:"http://127.0.0.1:11434/v1",model:"demo-local",vision:true}
+};
+let task="dark", profile="cloud", state="ready", timer, page, done, calls, images, switched;
+function battery() {
+  const charging=$("level").value==="charging";
+  const value=charging?23:Number($("level").value);
+  return {value, applies:!charging && value<30, label:`${value}% · ${charging?"正在充电":"正在放电"}`};
+}
+const toggle = on => `<span class="toggle ${on?"on":""}" aria-label="${on?"开启":"关闭"}"></span>`;
+const item = (label, right="›", note="", focus=false) => `<div class="phone-row ${focus?"focus":""}"><div>${label}${note?`<small>${note}</small>`:""}</div>${right==="›"?"<b>›</b>":right}</div>`;
+const group = rows => `<div class="phone-group">${rows}</div>`;
+const mini = (name, dark) => `<div><div class="mini ${dark?"dark":""} ${switched===dark?"current":""}"><i></i><i></i><i></i></div>${name}</div>`;
+function drawPhone() {
+  $("screen").classList.toggle("night",switched);
+  const focus=["approve","picture","verify","complete","inferred"].includes(state);
+  let html="";
+  if(page==="settings") {
+    html=`<h2>设置</h2>${group(item("无线局域网")+item("蓝牙")+item("移动网络"))}
+      ${group(item("桌面和个性化")+item("显示和亮度")+item("声音和振动")+item("通知和状态栏"))}
+      ${group(item("应用"))}`;
+  } else if(page==="display") {
+    html=`<h2>显示和亮度</h2>${group(`<div class="appearance">${mini("浅色",false)}${mini("深色",true)}</div>`+
+      item("深色模式",toggle(switched),"",focus))}
+      ${group(`<div style="padding-top:11px">亮度</div><div class="brightness"></div>`+item("自动调节",toggle(true)))}
+      ${group(item("护眼模式")+item("字体大小"))}`;
+  } else if(page==="other") {
+    html=`<h2>声音和振动</h2>${group(item("静音",toggle(false))+item("响铃时振动",toggle(true)))}
+      ${group(item("铃声")+item("通知提示音")+item("更多声音设置"))}`;
+  } else if(page==="saver") {
+    const b=battery();
+    html=`<h2>省电模式</h2>${group(`<div style="padding:18px 0"><strong style="font-size:28px">${b.value}%</strong><p>正在放电</p></div>`+
+      item("省电模式",toggle(false)))}
+      ${group(item("自动开启","关闭")+item("充满后自动关闭",toggle(true)))}
+      <p class="note">启用后，系统会限制部分后台活动。</p>`;
+  } else {
+    html=`<h2>通知管理</h2><div style="text-align:center;margin:0 0 14px"><div class="avatar">微</div>微信</div>
+      ${group(item("允许通知",toggle(true),"",focus))}
+      ${group(item("通知方式")+item("新消息通知","›","声音、横幅")+item("其他通知","›","静默"))}
+      <p class="note">此页面显示系统级通知选项。</p>`;
+  }
+  $("mobile").innerHTML=html;
+}
+function button(parent,label,click,style="") {
+  const el=document.createElement("button");
+  el.type="button";
+  el.textContent=label;
+  el.className=style;
+  el.onclick=click;
+  $(parent).append(el);
+}
+function reset(name) {
+  clearTimeout(timer);
+  task=name;
+  done=calls=images=0;
+  page=task==="vision"?"notification":"settings";
+  switched=false;
+  state="ready";
+  render();
+}
+function change(next, completed=done) {
+  clearTimeout(timer);
+  state=next;
+  done=completed;
+  render();
+  if(next==="approve" || next==="navigate") timer=setTimeout(()=>change("expired"),30000);
+  if(next==="picture") later(sendCrop);
+}
+function later(fn) {
+  clearTimeout(timer);
+  timer=setTimeout(fn,950);
+}
+function start() {
+  change("opening",0);
+  later(()=>{
+    if(task==="battery") {
+      change("reading",1);
+      later(()=>{
+        if(battery().applies && $("permission").value==="ask") return change("navigate",2);
+        openPage();
+      });
+      return;
+    }
+    if(task!=="vision" && $("permission").value==="ask") return change("navigate",task==="notify"?1:0);
+    openPage();
+  });
+}
+function openPage() {
+  if(task==="battery") {
+    if(battery().applies) page="saver";
+    change("verify",3);
+    later(()=>change("complete",4));
+    return;
+  }
+  page=task==="dark"?"display":"notification";
+  change("reading",task==="notify"?2:1);
+  later(()=>{
+    if(task==="dark") {
+      if($("permission").value==="ask") change("approve",2);
+      else approve();
+    } else if(task==="notify") {
+      change("verify",3);
+      later(()=>change("complete",4));
+    } else change(profiles[profile].vision?"picture":"noVision",2);
+  });
+}
+function approve() {
+  if(page!=="display" || switched) return;
+  switched=true;
+  change("verify",3);
+  later(()=>change("complete",4));
+}
+function sendCrop() {
+  if(state!=="picture" || !profiles[profile].vision) return;
+  calls++;
+  images++;
+  change("verify",3);
+  later(()=>change("inferred",4));
+}
+const terminal=["complete","inferred","taken","stopped","skipped","expired","noVision"];
+function render() {
+  const spec=tasks[task], model=profiles[profile];
+  const finished=terminal.includes(state), ready=state==="ready", active=!finished&&!ready;
+  const local=profile==="local";
+  $("goal").textContent=spec.goal;
+  $("scope").textContent=spec.scope;
+  $("configure").disabled=active;
+  $("permission").disabled=active;
+  for(const tab of $("tabs").children) {
+    tab.setAttribute("aria-pressed",String(task===tab.dataset.task));
+    tab.disabled=active;
+  }
+  const statuses={
+    ready:["准备就绪",""], opening:["正在定位",""], reading:["正在读取",""],
+    navigate:["请求批准","warn"], approve:["请求批准","warn"], picture:["正在提交图片",""], verify:["正在核对",""],
+    complete:["已核实","ok"], inferred:["待人工核对","warn"], changed:["确认已失效","warn"],
+    paused:["已暂停","warn"], expired:["授权已过期","warn"], stopped:["已停止",""], taken:["已接管",""],
+    skipped:["未修改",""], noVision:["需要接管","warn"]
+  };
+  const [label,tone]=statuses[state];
+  $("status").textContent=label;
+  $("status").className="chip "+tone;
+  drawPhone();
+  $("steps").replaceChildren();
+  spec.steps.forEach(([title,detail],i)=>{
+    const li=document.createElement("li");
+    li.className=i<done?"done":i===done&&active?"active":"future";
+    if(i<done && task==="battery") {
+      const b=battery();
+      title=[b.label,b.applies?"两个条件均满足":"条件不满足",b.applies?"已打开省电设置":"保留了当前页面","未修改省电模式"][i];
+    } else if(i<done) {
+      if(i===0) title=task==="dark"?"已打开显示设置":task==="notify"?"已找到微信":"已核实页面";
+      if(i===1) title=task==="dark"?"深色模式原为关闭":task==="notify"?"已打开微信通知设置":"已获取开关画面";
+      if(i===2) title=task==="dark"?"已点击一次":task==="notify"?"总开关显示为开启":"已提供裁剪图";
+      if(i===3) title=task==="dark"?"复查通过，开关已开启":task==="notify"?"已核实系统通知权限":"已获得视觉判断";
+    }
+    li.innerHTML=`<span class="num">${i<done?"✓":i+1}</span><div><strong>${title}</strong><p>${detail}</p></div>`;
+    $("steps").append(li);
+  });
+  $("actions").replaceChildren();
+  $("controls").replaceChildren();
+  $("crop").hidden=state!=="picture";
+  $("batteryInput").hidden=task!=="battery"||!ready;
+  const main=(label,fn)=>button("actions",label,fn,"primary");
+  const alt=(label,fn)=>button("actions",label,fn);
+  const note=(title,text)=>{ $("title").textContent=title; $("detail").textContent=text; };
+  const checkpoint=switched?"深色模式已点击一次，结果未复核。":images?"已提供一张裁剪图，不会继续请求。":"未修改任何设置。";
+  switch(state) {
+    case "ready":
+      note(spec.plan,task!=="vision"?"本机快捷任务，不调用模型。":model.vision?`图片会自动提供给示例模型 ${model.model}。`:"当前示例模型不支持图片。");
+      main("开始演示 →",start);
+      break;
+    case "opening": note("正在核实目标",task==="battery"?"正在本机读取电池状态。":"已绑定示例手机和当前用户，正在检查主屏。"); break;
+    case "navigate":
+      note("请求批准操作",task==="dark"?"打开显示设置。":task==="battery"?"电量条件满足，打开省电设置。":"打开微信的系统通知设置。");
+      main("批准这一次",openPage);
+      alt("拒绝",()=>change("stopped"));
+      break;
+    case "reading":
+      if(task==="battery") note("正在本机比较条件",battery().label+"，无需向模型提供电池数据。");
+      else note("正在本机读取页面",task==="vision"?"正在获取当前画面。":"正在核对前台页面、应用和控件状态。");
+      break;
+    case "approve":
+      note("允许开启深色模式吗？","HONOR Magic8 Pro · 显示和亮度 · 关闭 → 开启。单次确认，30 秒有效。");
+      main("确认开启",approve);
+      alt("保持关闭",()=>change("skipped"));
+      button("actions","模拟页面切换",()=>{ page="other"; change("changed"); },"flat");
+      break;
+    case "changed":
+      note("手机已切换到声音设置","原来的确认已作废，未执行点击。重新定位后会再次请求确认。");
+      main("重新定位",start);
+      break;
+    case "expired":
+      note("等待时间已超过 30 秒","没有执行待确认的操作。请重新读取当前页面，核对后再决定。");
+      break;
+    case "picture":
+      note("正在自动提交图片",`模拟向 ${model.host} 提供下方画面。`);
+      break;
+    case "verify":
+      if(task==="battery") {
+        note("正在核对结果",battery().applies?"正在检查省电设置是否位于前台。":"条件不满足，无需触发手机操作。");
+        break;
+      }
+      note(task==="vision"?"正在识别开关状态":"正在核实结果",task==="dark"?"点击已下发，正在重读当前开关。":task==="notify"?"正在区分总开关与通知类别。":"只有视觉信息，仍需人工核对。");
+      break;
+    case "complete":
+      if(task==="dark") note("已开启深色模式","重新读取显示设置，确认开关已从关闭变为开启。仅修改了这一项。");
+      else if(task==="battery") {
+        const b=battery();
+        note(b.applies?"已打开省电设置，未开启省电模式":"未打开省电设置",`${b.label}。${b.applies?"两个条件均满足。":b.value===30?"30% 不低于阈值。":"未同时满足两个条件。"}没有修改设置。`);
+      }
+      else note("微信的系统通知总开关已开启","未修改任何设置。此结果不代表微信内部所有消息提醒都已开启。");
+      break;
+    case "inferred": note("看起来是开启的，请核对","这是根据图片做出的判断。无法从页面控件核实，未执行点击。"); break;
+    case "noVision": note("当前模拟模型只能处理文本","未获取到控件状态。请在手机预览中查看，或切换视觉模型后重试。"); break;
+    case "paused":
+      note("任务已暂停",checkpoint+" 继续时会重新核对页面。");
+      main("继续演示",()=>{
+        if(switched) {
+          change("verify",3);
+          later(()=>change("complete",4));
+        } else if(images) {
+          change("verify",3);
+          later(()=>change("inferred",4));
+        } else if(task==="battery" && done===3) {
+          change("verify",3);
+          later(()=>change("complete",4));
+        } else start();
+      });
+      break;
+    case "taken": note("已交还控制权",checkpoint+" 助手不会继续操作。"); break;
+    case "stopped": note("已停止本次任务",checkpoint+" 已撤销所有待执行步骤。"); break;
+    case "skipped": note("深色模式保持关闭","已取消这次变更，没有点击开关。"); break;
+  }
+  if(finished) {
+    main("重置演示",()=>reset(task));
+    const names=Object.keys(tasks);
+    alt("换个任务",()=>reset(names[(names.indexOf(task)+1)%names.length]));
+  }
+  if(active) {
+    if(!["paused","changed","expired"].includes(state)) button("controls","暂停",()=>change("paused"),"flat");
+    button("controls","我来接管",()=>change("taken"),"flat");
+    button("controls","停止",()=>change("stopped"),"flat danger");
+  }
+  $("usage").textContent=`${local?"本机":"云端"}模型 ${calls} 次 · 外发图片 ${local?0:images} 张`;
+}
+function previewModel() {
+  const id=$("provider").value, m=profiles[id];
+  $("endpoint").textContent=`${m.host} · ${m.model}`;
+  $("key").textContent=id==="local"?"模拟免密服务":"••••••••   已配置（示例）";
+  $("probeResult").textContent="";
+  $("apply").disabled=true;
+}
+$("theme").onclick=()=>document.documentElement.toggleAttribute("data-dark");
+$("configure").onclick=()=>{
+  $("provider").value=profile;
+  previewModel();
+  $("config").showModal();
+};
+$("close").onclick=()=>$("config").close();
+$("provider").onchange=previewModel;
+$("probe").onclick=()=>{
+  $("probeResult").textContent=profiles[$("provider").value].vision?
+    "模拟通过 · 文本、工具调用、图文联合决策":
+    "模拟通过 · 文本、工具调用。图片输入不可用。";
+  $("apply").disabled=false;
+};
+$("apply").onclick=()=>{
+  profile=$("provider").value;
+  $("config").close();
+  reset(task);
+};
+for(const tab of $("tabs").children) tab.onclick=()=>reset(tab.dataset.task);
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden && ["opening","reading","navigate","approve","picture","verify"].includes(state)) change("paused");
+});
+reset("dark");
+</script>
+</body>
+</html>
