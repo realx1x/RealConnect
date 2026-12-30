@@ -168,11 +168,17 @@
                       <button type="button" role="menuitemradio" aria-checked="false" data-perm="full"><span><strong>完全控制</strong><small>自动执行普通操作，发送消息前仍会确认</small></span></button>
                     </div>
                   </div>
-                  <label class="ai-pill-btn ai-pill-btn--select" title="执行设备">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5" /><path d="M11 18.5h2" /></svg>
-                    <select id="ai-device-select" aria-label="执行设备"></select>
-                    <svg class="ai-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-                  </label>
+                  <div class="ai-menu-wrap">
+                    <button type="button" class="ai-pill-btn ai-device-btn" id="ai-device-btn" aria-haspopup="menu" aria-expanded="false" title="执行设备">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5" /><path d="M11 18.5h2" /></svg>
+                      <span id="ai-device-label">未添加设备</span>
+                      <svg class="ai-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+                    </button>
+                    <div class="ai-menu ai-menu--up" id="ai-device-menu" role="menu" hidden>
+                      <div class="ai-menu__label">执行设备</div>
+                      <div class="ai-model-list ai-device-list" id="ai-device-list" role="group" aria-label="执行设备"></div>
+                    </div>
+                  </div>
                 </div>
                 <div class="ai-composer__actions">
                   <span class="ai-context" id="ai-context" title="本次任务的模型调用次数">

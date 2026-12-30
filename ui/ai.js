@@ -24,7 +24,8 @@ const aiAssistant = (() => {
 
   let profiles = [];
   let sessions = loadSessions();
-  let currentId = null;
+  // 启动时默认选中最近更新的会话，避免每次打开 AI 页面都新建空会话。
+  let currentId = sessions[0]?.id || null;
   let task = null;            // 运行中任务的后端状态
   let taskSession = null;     // 运行中任务所属会话 id
   let pendingShortcut = null; // 通过快捷菜单选择的本地任务
@@ -46,7 +47,7 @@ const aiAssistant = (() => {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
       if (!Array.isArray(raw)) return [];
-      return raw.filter(s => s && typeof s.id === "string").map(s => ({
+      const list = raw.filter(s => s && typeof s.id === "string").map(s => ({
         id: s.id,
         title: typeof s.title === "string" && s.title ? s.title : "新会话",
         deviceId: typeof s.deviceId === "string" ? s.deviceId : "",
@@ -59,6 +60,9 @@ const aiAssistant = (() => {
             .map(m => ({ role: m.role, text: m.text, phase: typeof m.phase === "string" ? m.phase : "", meta: typeof m.meta === "string" ? m.meta : "" }))
           : [],
       }));
+      // 只保留最新的一个空会话，清理旧版本每次打开页面遗留的空「新会话」。
+      const firstEmpty = list.findIndex(s => s.messages.length === 0);
+      return list.filter((s, i) => s.messages.length > 0 || i === firstEmpty);
     } catch { return []; }
   }
   function saveSessions() {
@@ -533,21 +537,70 @@ const aiAssistant = (() => {
   }
 
   /* ============================ Composer ============================ */
-  function fillDeviceSelect(session) {
-    const select = $("ai-device-select");
-    if (!select) return;
-    const list = devices();
-    select.replaceChildren(...(list.length
-      ? list.map(d => new Option(`${d.name} · ${d.serial}`, d.id))
-      : [new Option("未添加设备", "")]));
-    if (session) {
-      if (!list.some(d => d.id === session.deviceId)) {
-        session.deviceId = list[0]?.id || "";
-        saveSessions();
-      }
-      select.value = session.deviceId;
+  const deviceOnline = (dev) => S.connections?.get(dev.serial)?.state === "device";
+
+  // 执行设备选择：药丸按钮 + 上浮菜单（与模型菜单同一套平面样式，替代原生 select 下拉）。
+  function fillDeviceMenu(session) {
+    const list = $("ai-device-list");
+    if (!list) return;
+    const all = devices();
+    if (session && !all.some(d => d.id === session.deviceId)) {
+      session.deviceId = all[0]?.id || "";
+      saveSessions();
     }
-    select.disabled = active() || !list.length;
+    const selected = session ? all.find(d => d.id === session.deviceId) : null;
+    const disabled = active();
+    const label = $("ai-device-label");
+    if (label) label.textContent = selected ? selected.name : (all.length ? "选择设备" : "未添加设备");
+    const btn = $("ai-device-btn");
+    if (btn) {
+      btn.disabled = disabled || !all.length;
+      btn.title = selected ? `${selected.name} · ${selected.serial}` : "执行设备";
+    }
+    if (!all.length) {
+      const empty = document.createElement("div");
+      empty.className = "ai-model-item ai-model-item--empty";
+      empty.textContent = "还没有添加设备";
+      list.replaceChildren(empty);
+      return;
+    }
+    list.replaceChildren(...all.map(item => {
+      const on = item.id === selected?.id;
+      const online = deviceOnline(item);
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ai-model-item";
+      b.setAttribute("role", "menuitemradio");
+      b.setAttribute("aria-checked", String(on));
+      b.disabled = disabled;
+      b.title = item.serial;
+      const name = document.createElement("span");
+      name.className = "ai-model-item__name";
+      name.textContent = item.name;
+      const state = document.createElement("small");
+      state.textContent = online ? "在线" : "离线";
+      state.classList.toggle("is-online", online);
+      b.append(name, state);
+      if (on) {
+        const check = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        check.setAttribute("viewBox", "0 0 24 24");
+        check.setAttribute("class", "ai-check");
+        check.setAttribute("aria-hidden", "true");
+        check.innerHTML = '<path d="m5 12 5 5L20 7" />';
+        b.append(check);
+      }
+      b.onclick = () => {
+        const s = current();
+        if (!s || active()) return;
+        s.deviceId = item.id;
+        s.updatedAt = Date.now();
+        saveSessions();
+        closeMenus();
+        refreshComposer();
+        renderSessionList();
+      };
+      return b;
+    }));
   }
 
   const effortLabel = (session) => `${EFFORT_TEXT[effortOf(session)] || "关闭"}${session?.effort ? "" : "（默认）"}`;
@@ -670,8 +723,12 @@ const aiAssistant = (() => {
   function refreshComposer() {
     if (!$("ai-composer")) return;
     let session = current();
+    if (!session && sessions.length) {
+      currentId = sessions[0].id;
+      session = current();
+    }
     if (!session) session = newSession();
-    fillDeviceSelect(session);
+    fillDeviceMenu(session);
     fillModelMenu(session);
     fillEffort(session);
     fillPermission(session);
@@ -986,7 +1043,7 @@ const aiAssistant = (() => {
   }
 
   function closeMenus() {
-    for (const [menuId, btnId] of [["ai-perm-menu", "ai-perm-btn"], ["ai-quick-menu", "ai-quick-btn"], ["ai-model-menu", "ai-model-btn"]]) {
+    for (const [menuId, btnId] of [["ai-perm-menu", "ai-perm-btn"], ["ai-quick-menu", "ai-quick-btn"], ["ai-model-menu", "ai-model-btn"], ["ai-device-menu", "ai-device-btn"]]) {
       const menu = $(menuId);
       if (menu && !menu.hidden) {
         menu.hidden = true;
@@ -1018,11 +1075,12 @@ const aiAssistant = (() => {
       renderAll();
       input.focus();
     };
-    $("ai-device-select").onchange = (e) => {
-      const s = current(); if (!s) return;
-      s.deviceId = e.target.value; s.updatedAt = Date.now(); saveSessions();
-      refreshComposer(); renderSessionList();
+    $("ai-device-btn").onclick = (e) => {
+      e.stopPropagation();
+      if ($("ai-device-btn").disabled) return;
+      if (toggleMenu("ai-device-menu", "ai-device-btn")) fillDeviceMenu(current());
     };
+    $("ai-device-menu").onclick = (e) => e.stopPropagation();
     $("ai-model-btn").onclick = (e) => {
       e.stopPropagation();
       if ($("ai-model-btn").disabled) return;

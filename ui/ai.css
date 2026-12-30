@@ -375,3 +375,6 @@
 }
 .ai-menu button[role="menuitemradio"] > span, .ai-menu button[role="menuitem"] > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ai-menu button strong { font-weight: 600; font-size: 12.5px; color: inherit; }
+.ai-device-btn > span:first-of-type { max-width: 150px; }
+#ai-device-menu { min-width: 264px; }
+.ai-device-list .ai-model-item small.is-online { color: var(--ok); }
