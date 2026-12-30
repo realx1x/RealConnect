@@ -177,6 +177,67 @@ impl Shortcut {
 
 pub(super) fn is_battery(text: &str) -> bool {
     matches!(serde_json::from_str::<Plan>(text), Ok(Plan::Battery {}))
+        || extract_json_object(text).is_some_and(|v| {
+            v.get("action").and_then(|a| a.as_str()) == Some("battery")
+                && v.as_object().is_some_and(|o| o.len() == 1)
+        })
+}
+
+/// 从模型回复中提取第一个完整的 JSON 对象。允许前后有解释文字或 Markdown 代码围栏。
+pub(super) fn extract_json_object(text: &str) -> Option<serde_json::Value> {
+    let bytes = text.as_bytes();
+    let start = text.find('{')?;
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (offset, &b) in bytes[start..].iter().enumerate() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    let end = start + offset + 1;
+                    return serde_json::from_str::<serde_json::Value>(&text[start..end]).ok();
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+// 只对本机可确认的简单查询走本地路径，避免视觉模型把电量、容量、深色模式查询也交给截图推理。
+pub(super) fn simple_local(goal: &str) -> Option<Plan> {
+    let text = goal.to_lowercase().replace(char::is_whitespace, "");
+    let any = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if any(&["打开", "进入", "点击", "开启", "关闭", "设置", "清理", "删除", "发送"]) {
+        return None;
+    }
+    let question = any(&["多少", "几", "吗", "么", "查询", "查看", "看看", "是否", "有没有", "还剩", "剩余"]);
+    if !question {
+        return None;
+    }
+    if any(&["深色模式", "暗色模式", "夜间模式", "深色主题"]) {
+        return Some(Plan::ReadDark {});
+    }
+    if any(&["电量", "电池"]) && !any(&["存储", "容量", "空间"]) {
+        return Some(Plan::Battery {});
+    }
+    if any(&["剩余空间", "可用空间", "存储空间", "存储容量", "还剩多少", "剩余容量"]) {
+        return Some(Plan::Storage {});
+    }
+    None
 }
 
 // 协议支持函数调用时只注册声明式任务。模型没有原始设备命令或输入事件工具。
@@ -219,7 +280,7 @@ pub(super) fn tools() -> serde_json::Value {
 pub(super) fn literal(goal: &str, value: &str) -> bool {
     !value.trim().is_empty()
         && value.trim() == value
-        && value.chars().count() <= 100
+        && value.chars().count() <= 500
         && !value
             .chars()
             .any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
@@ -518,6 +579,39 @@ pub(super) fn on_off(value: bool) -> &'static str {
         "开启"
     } else {
         "关闭"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_json_from_prose_and_fences() {
+        let v = extract_json_object("好的，结果如下：\n```json\n{\"action\":\"tap\",\"x\":1}\n```\n请查收")
+            .expect("fenced json");
+        assert_eq!(v["action"], "tap");
+        let v = extract_json_object("{\"text\":\"含 } 和 \\\" 引号\"}").expect("braces in string");
+        assert_eq!(v["text"], "含 } 和 \" 引号");
+        assert!(extract_json_object("没有 JSON").is_none());
+    }
+
+    #[test]
+    fn battery_probe_tolerates_wrapping() {
+        assert!(is_battery("{\"action\":\"battery\"}"));
+        assert!(is_battery("```json\n{\"action\":\"battery\"}\n```"));
+        assert!(!is_battery("{\"action\":\"battery\",\"extra\":1}"));
+        assert!(!is_battery("{\"action\":\"storage\"}"));
+    }
+
+    #[test]
+    fn simple_local_only_handles_read_queries() {
+        assert!(matches!(simple_local("现在电量多少？"), Some(Plan::Battery {})));
+        assert!(matches!(simple_local("深色模式开了吗"), Some(Plan::ReadDark {})));
+        assert!(matches!(simple_local("存储空间还剩多少"), Some(Plan::Storage {})));
+        assert!(simple_local("打开深色模式").is_none());
+        assert!(simple_local("打开设置").is_none());
+        assert!(simple_local("帮我把电量显示在状态栏").is_none());
     }
 }
 

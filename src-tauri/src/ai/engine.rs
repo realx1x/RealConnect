@@ -57,6 +57,9 @@ impl Worker {
         let result = provider.request(system, input, image, format, visual_tools, &|| {
             self.check().is_err()
         });
+        if let Err(e) = &result {
+            crate::track::diag(&format!("ai model request failed: {e}"));
+        }
         let mut s = self.job.inner.lock().unwrap();
         s.guard(self.epoch)?;
         s.status.tokens = s
@@ -116,6 +119,10 @@ impl Worker {
                     return Err(format!("本机未匹配到「{name}」，当前任务无法使用视觉操作。请核对应用名或指定包名。"));
                 }
                 self.find_on_desktop(&name, None, true)?;
+            }
+            // 电量、容量、深色模式等简单查询仍走本机读取，不把截图交给模型推理。
+            if let Some(plan) = policy::simple_local(&self.request.goal) {
+                return Ok(plan);
             }
             return Ok(Plan::Visual {});
         }

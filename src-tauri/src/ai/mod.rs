@@ -28,7 +28,8 @@ type Result<T> = std::result::Result<T, String>;
 const EXPIRED: &str = "等待确认超过 30 秒，本次授权已失效";
 const BUDGET: &str = "已达到任务时间或操作上限，请核对手机状态";
 const STOP: &str = "本轮已停止";
-const MAX_CALLS: u8 = 12;
+const MAX_CALLS: u8 = 20;
+const MAX_ACTIONS: u8 = 16;
 
 fn id() -> String {
     uuid::Uuid::new_v4().to_string()
@@ -150,9 +151,9 @@ impl State {
         if !self.status.terminal && self.status.phase != "paused" {
             // 多步视觉操作包含多次截图和推理。延长运行时间，仍沿用原有请求和动作上限。
             let seconds = if self.status.images > 0 && !self.status.view_only {
-                240
+                420
             } else {
-                120
+                180
             };
             if self.heartbeat.elapsed() > Duration::from_secs(7) {
                 self.pause("助手面板失联，已暂停。继续时将重新核对设备");
@@ -490,7 +491,10 @@ impl Worker {
                 };
                 match result {
                     Ok((phase, summary)) => s.finish(phase, &summary),
-                    Err(e) => s.finish(failure, &e),
+                    Err(e) => {
+                        crate::track::diag(&format!("ai task ended: {e}"));
+                        s.finish(failure, &e)
+                    }
                 }
             }
             drop(s);
@@ -596,7 +600,7 @@ impl Worker {
             if epoch != s.epoch || s.status.view_only {
                 return Err(policy::CONTROL_DENIED.into());
             }
-            if s.status.actions >= 12
+            if s.status.actions >= MAX_ACTIONS
                 || s.mutation_sent
                 || s.send_dispatched
                 || (action == Action::Navigate && s.nav_sent)

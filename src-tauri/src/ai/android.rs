@@ -24,6 +24,8 @@ const FAILED: &str = "手机未完成本次操作，请检查调试权限及系�
 const MAIN: &str = "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER";
 const HOME: &str = "-a android.intent.action.MAIN -c android.intent.category.HOME";
 const FOCUS:&str="dumpsys window displays | grep -E 'Display: mDisplayId=|mCurrentFocus=|mTopFocusedDisplayId=|mSplitScreenActivated=true|mImeShowing=true|mInputShown=true|mDisplayFrozen=true|mShowingDream=true'";
+// 部分 OEM 的 dumpsys window 格式不同，回退到 ActivityManager 的 resumed 记录。
+const RESUMED: &str = "dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity'";
 const WINDOWS: &str = "dumpsys window windows | grep -E 'Window #[0-9]+ Window\\{|mAttrs=|[[:space:]]fl=|FLAG_SECURE|mSecure=|isSecure='";
 // 仅核对当前编辑器类型和所属包，不读取输入内容或历史记录。
 const EDITOR: &str = r#"dumpsys input_method | grep -A 6 -E '^[[:space:]]*(mCurrentEditorInfo|mInputEditorInfo|mCurAttribute|mCurEditorInfo|curEditorInfo)[=:][[:space:]]*$' | grep -Eo '^[[:space:]]*(inputType=0x[0-9a-fA-F]+|packageName=[a-zA-Z0-9._]+)'"#;
@@ -89,6 +91,31 @@ impl Focus {
         focus.keyboard = keyboard;
         Some(focus)
     }
+    // 回退解析：从 `mResumedActivity: ActivityRecord{<token> u<user> <pkg>/<activity> ...}` 提取前台。
+    // 没有窗口令牌时 window 留空，后续窗口核验按包名匹配，粘贴前的窗口校验由调用方重新核对焦点。
+    fn parse_resumed(text: &str, user: u32) -> Option<Self> {
+        let expected = format!("u{user}");
+        let parse = |line: &str| -> Option<Self> {
+            let (_, rest) = line.split_once("ActivityRecord{")?;
+            let (inner, _) = rest.split_once('}')?;
+            let mut words = inner.split_whitespace();
+            let _token = words.next()?;
+            if words.next()? != expected {
+                return None;
+            }
+            let (package, activity) = words.next()?.split_once('/')?;
+            if !devices::package_valid(package) || activity.is_empty() {
+                return None;
+            }
+            Some(Self {
+                package: package.into(),
+                activity: activity.into(),
+                window: String::new(),
+                keyboard: false,
+            })
+        };
+        text.lines().find_map(parse)
+    }
     pub fn settings(&self) -> bool {
         self.package == "com.android.settings" && self.ordinary()
     }
@@ -146,7 +173,11 @@ impl Focus {
                 if matched {
                     break;
                 }
-                matched = line.contains(&marker) && line.contains(&format!(" {}/", self.package));
+                matched = if self.window.is_empty() {
+                    line.contains(&format!(" {}/", self.package))
+                } else {
+                    line.contains(&marker) && line.contains(&format!(" {}/", self.package))
+                };
                 continue;
             }
             if !matched {
@@ -327,7 +358,15 @@ impl Worker {
             .map(|s| devices::parse_info(&s))
     }
     pub fn focus(&self) -> Result<Focus> {
-        let focus = Focus::parse(&self.shell(FOCUS, Effect::Read)?, self.user()?).ok_or(CHANGED)?;
+        let user = self.user()?;
+        let out = self.shell(FOCUS, Effect::Read)?;
+        let focus = match Focus::parse(&out, user) {
+            Some(focus) => focus,
+            None => {
+                let alt = self.shell(RESUMED, Effect::Read).unwrap_or_default();
+                Focus::parse_resumed(&alt, user).ok_or(CHANGED)?
+            }
+        };
         if focus.keyboard && !matches!(self.plan, Some(Plan::Visual {} | Plan::OpenApp { .. })) {
             return Err(CHANGED.into());
         }
@@ -469,7 +508,7 @@ result=$(CLASSPATH="$dir/input.jar" app_process / com.realconnect.ai.{class} {ar
     pub(super) fn paste_text(&mut self, focus: &Focus, frame: &Frame, text: &str) -> Result<bool> {
         self.verify_editor(focus)?;
         let user = self.user()?;
-        if !focus.window.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !focus.window.is_empty() && !focus.window.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(CHANGED.into());
         }
         let detail = format!(
@@ -492,12 +531,18 @@ result=$(CLASSPATH="$dir/input.jar" app_process / com.realconnect.ai.{class} {ar
             &format!("'{}' {user}", STANDARD.encode(text)),
         );
         // 在手机端再次核对窗口和本次剪贴板标记，任何一项不匹配都不能发出粘贴按键。
+        let guard = if focus.window.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "dumpsys window displays | grep -Fq 'mCurrentFocus=Window{{{} u{user} {}/' || {{ echo RC_WINDOW_CHANGED; exit 0; }}\n  ",
+                focus.window, focus.package
+            )
+        };
         let script = format!(
             r#"{helper}if [ "$result" = RC_CLIP_READY ]; then
-  dumpsys window displays | grep -Fq 'mCurrentFocus=Window{{{} u{user} {}/' || {{ echo RC_WINDOW_CHANGED; exit 0; }}
-  input -d 0 keyevent KEYCODE_PASTE && echo RC_PASTE_SENT
-fi"#,
-            focus.window, focus.package
+  {guard}input -d 0 keyevent KEYCODE_PASTE && echo RC_PASTE_SENT
+fi"#
         );
         if self.focus()? != *focus {
             return Err(CHANGED.into());
@@ -584,7 +629,7 @@ fi"#,
                     Some("输入命令未返回成功")
                 }
             };
-            self.wait(650)?;
+            self.wait(850)?;
             self.bind()?;
             let current = self.focus()?;
             if !focus.same_window(&current) {
@@ -602,7 +647,7 @@ fi"#,
             }
         } else {
             result?;
-            self.wait(650)?;
+            self.wait(850)?;
         }
         Ok(true)
     }

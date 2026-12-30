@@ -155,7 +155,14 @@ pub(super) fn tools() -> Value {
 }
 
 fn restricted_goal(value: &str) -> bool {
-    let s = value.to_lowercase().replace(char::is_whitespace, "");
+    // 先去掉“已安装/安装的/installed”等描述性短语，避免把查看已装应用误判为安装操作。
+    let s = value
+        .to_lowercase()
+        .replace(char::is_whitespace, "")
+        .replace("已安装", "")
+        .replace("未安装", "")
+        .replace("安装的", "")
+        .replace("installed", "");
     policy::sensitive(&s)
         || [
             "支付",
@@ -195,13 +202,28 @@ fn restricted_goal(value: &str) -> bool {
         || s.replace("filetransfer", "").contains("transfer")
 }
 
+// 英文按单词边界匹配，避免把 Sender、Sending 之类的普通标签当成发送按钮。
+fn contains_word(text: &str, word: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|part| !part.is_empty() && part.eq_ignore_ascii_case(word))
+}
+
 // 可以为消息任务导航和输入。普通手势仍不能用来点击发送。
 fn restricted(value: &str) -> bool {
-    let text = value.to_lowercase().replace(char::is_whitespace, "");
-    restricted_goal(&text)
+    let lower = value.to_lowercase();
+    let text = lower.replace(char::is_whitespace, "");
+    restricted_goal(&lower)
         || text.contains("发送")
-        || text.contains("send")
         || text.contains("发出")
+        || contains_word(&lower, "send")
+}
+
+fn valid_text(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.chars().count() <= 500
+        && !value.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
 }
 
 fn valid_field(value: &str) -> bool {
@@ -213,16 +235,11 @@ fn valid_field(value: &str) -> bool {
 }
 
 impl Tool {
-    // 部分兼容模型只在 JSON 外包一层 Markdown。仍要求正文严格为一个完整动作。
+    // 兼容模型在 JSON 外附带解释文字或 Markdown 代码围栏：提取第一个完整的 JSON 对象。
     fn parse(reply: &str) -> Result<Self> {
-        let raw = reply.trim();
-        let json = raw
-            .split_once('\n')
-            .and_then(|(header, body)| {
-                matches!(header.trim(), "```json" | "```").then_some(body.strip_suffix("```")?)
-            })
-            .unwrap_or(raw);
-        serde_json::from_str(json)
+        let value = policy::extract_json_object(reply)
+            .ok_or("模型未返回单个有效工具调用，未执行本轮操作。")?;
+        serde_json::from_value(value)
             .map_err(|_| "模型未返回单个有效工具调用，未执行本轮操作。".into())
     }
 
@@ -249,7 +266,7 @@ impl Tool {
             | Self::Swipe { target, .. } => valid_field(target) && !restricted(target),
             Self::OpenApp { name } => policy::literal(goal, name),
             Self::InputText { text, .. } => {
-                valid_field(text)
+                valid_text(text)
                     && !policy::sensitive(text)
                     && (!policy::requests_send(goal) || goal.contains(text))
             }
@@ -311,6 +328,9 @@ pub(super) struct Session {
     desktop: Option<Desktop>,
     input_window: Option<Focus>,
     corrected_message: bool,
+    // 模型输出格式或参数不合法时的重新提问次数；画面未变化时的一次延迟复查。
+    retries: u8,
+    rechecked: bool,
 }
 
 struct Desktop {
@@ -324,47 +344,54 @@ struct Desktop {
 
 fn read_only_goal(goal: &str) -> bool {
     let text = goal.to_lowercase().replace(char::is_whitespace, "");
-    (policy::screen_question(goal)
-        && ![
-            "打开",
-            "进入",
-            "点击",
-            "滑动",
-            "返回",
-            "切换到",
-            "前往",
-            "帮我去",
-            "open",
-            "goto",
-        ]
-        .iter()
-        .any(|word| text.contains(word)))
-        || [
-            "只看",
-            "只读",
-            "仅查看",
-            "不要操作",
-            "不用操作",
-            "不操作",
-            "别操作",
-            "不要点击",
-            "别点",
-            "不点击",
-            "怎么",
-            "如何",
-            "在哪里",
-            "在哪儿",
-            "只回答",
-            "仅回答",
-            "readonly",
-            "donotclick",
-            "don'tclick",
-            "howdo",
-            "howto",
-            "whereis",
-        ]
-        .iter()
-        .any(|word| text.contains(word))
+    let acts = [
+        "打开",
+        "进入",
+        "点击",
+        "滑动",
+        "返回",
+        "切换到",
+        "前往",
+        "帮我去",
+        "帮我打开",
+        "open",
+        "goto",
+        "tap",
+        "click",
+    ];
+    let explicit = [
+        "只看",
+        "只读",
+        "仅查看",
+        "不要操作",
+        "不用操作",
+        "不操作",
+        "别操作",
+        "不要点击",
+        "别点",
+        "不点击",
+        "只回答",
+        "仅回答",
+        "readonly",
+        "donotclick",
+        "don'tclick",
+    ];
+    // 明确要求只读，或者是在问“怎么/在哪里”而没有要求执行动作。
+    // 含“打开/进入/点击”等动作词的任务即使带“在哪里”也不降级为只读。
+    explicit.iter().any(|word| text.contains(word))
+        || (!acts.iter().any(|word| text.contains(word))
+            && (policy::screen_question(goal)
+                || [
+                    "怎么",
+                    "如何",
+                    "在哪里",
+                    "在哪儿",
+                    "howdo",
+                    "howto",
+                    "whereis",
+                ]
+                .iter()
+                .any(|word| text.contains(word))))
 }
 
 impl Worker {
@@ -837,7 +864,21 @@ impl Worker {
                     format!("{reason}\n\n模型解读（基于本次截图）\n{answer}"),
                 ));
             }
-            let tool = Tool::parse(&answer)?;
+            let tool = match Tool::parse(&answer) {
+                Ok(tool) => tool,
+                Err(e) => {
+                    crate::track::diag(&format!("ai visual reply rejected: {e}"));
+                    if self.visual.retries < 2 && round + 1 < MAX_CALLS {
+                        self.visual.retries += 1;
+                        self.note("checking", "模型回复格式无效，正在请模型重新给出动作")?;
+                        self.visual.steps.push(format!(
+                            "上一轮回复未通过校验（{e}）。请只输出一个符合格式的 JSON 对象，坐标使用本截图像素整数。"
+                        ));
+                        continue;
+                    }
+                    return Err(e);
+                }
+            };
             // 模型偶尔把发送视为普通点击。只纠正工具选择，绝不代替模型补齐收件人或正文。
             let correction = match &tool {
                 Tool::Tap { target, .. }
@@ -866,7 +907,18 @@ impl Worker {
                 self.visual.steps.push(reason.into());
                 continue;
             }
-            tool.validate(&self.request.goal, &frame)?;
+            if let Err(e) = tool.validate(&self.request.goal, &frame) {
+                crate::track::diag(&format!("ai tool parameters rejected: {e}"));
+                if self.visual.retries < 2 && round + 1 < MAX_CALLS {
+                    self.visual.retries += 1;
+                    self.note("checking", "模型给出的动作参数无效，正在重新判断")?;
+                    self.visual.steps.push(format!(
+                        "上一轮动作参数无效（{e}）。请根据最新截图重新给出一个可执行动作，坐标必须在本图范围内。"
+                    ));
+                    continue;
+                }
+                return Err(e);
+            }
             let description = tool.description();
             match &tool {
                 Tool::Finish { .. } if wants_send => {
@@ -912,7 +964,7 @@ impl Worker {
             } else if draft {
                 return partial("消息已填写，未继续操作其他控件。请核对草稿。");
             }
-            if let Some((previous, last)) = &self.visual.previous {
+            let stalled = if let Some((previous, last)) = &self.visual.previous {
                 let points = tool.points();
                 let old = last.points();
                 let same_place = !points.is_empty()
@@ -921,9 +973,18 @@ impl Worker {
                         .iter()
                         .zip(&points)
                         .all(|(&(x, y), &(u, v))| x.abs_diff(u) <= 12 && y.abs_diff(v) <= 12);
-                if (last == &tool || same_place) && previous.matches(&frame, &points) {
-                    return partial("画面没有明显变化，已停止，未重复执行相同动作。");
+                (last == &tool || same_place) && previous.matches(&frame, &points)
+            } else {
+                false
+            };
+            if stalled {
+                if !self.visual.rechecked && round < MAX_CALLS {
+                    // 页面可能仍在加载：稍等后重新截图再判断一次，而不是直接停止。
+                    self.visual.rechecked = true;
+                    self.wait(900)?;
+                    continue;
                 }
+                return partial("画面没有明显变化，已停止，未重复执行相同动作。");
             }
             if let Tool::OpenApp { name } = &tool {
                 let outcome = self.open_visual_app(name, &focus);
@@ -946,6 +1007,7 @@ impl Worker {
                 }
                 self.visual.steps.push(description);
                 self.visual.previous = Some((frame, tool));
+                self.visual.rechecked = false;
             }
             if outcome? {
                 self.visual.stale = 0;
@@ -960,5 +1022,44 @@ impl Worker {
                     .push("画面已变化，上一条指令未派发，请重新判断".into());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_parse_accepts_surrounding_text() {
+        let reply = "我将点击该按钮：\n```json\n{\"action\":\"tap\",\"x\":10,\"y\":20,\"target\":\"发现\",\"intent\":\"navigate\"}\n```";
+        assert!(matches!(Tool::parse(reply), Ok(Tool::Tap { x: 10, y: 20, .. })));
+        assert!(Tool::parse("抱歉，我无法完成").is_err());
+        assert!(Tool::parse("{\"action\":\"tap\"}").is_err());
+    }
+
+    #[test]
+    fn read_only_goal_keeps_action_requests() {
+        assert!(read_only_goal("现在手机在什么页面？"));
+        assert!(read_only_goal("朋友圈入口在哪里"));
+        assert!(!read_only_goal("打开微信，朋友圈入口在哪里"));
+        assert!(!read_only_goal("打开微信"));
+    }
+
+    #[test]
+    fn restricted_allows_installed_list_and_sender_label() {
+        assert!(!restricted_goal("打开设置查看已安装的应用"));
+        assert!(restricted_goal("帮我删除这个文件"));
+        assert!(restricted("发送"));
+        assert!(!restricted("Sender"));
+        assert!(restricted("Send"));
+        assert!(restricted("Send button"));
+    }
+
+    #[test]
+    fn text_field_allows_longer_single_line() {
+        let long = "a".repeat(300);
+        assert!(valid_text(&long));
+        assert!(!valid_text(&"a".repeat(501)));
+        assert!(!valid_text("line1\nline2"));
     }
 }

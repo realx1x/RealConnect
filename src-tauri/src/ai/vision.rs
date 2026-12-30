@@ -907,10 +907,11 @@ impl Frame {
         if self.bounds != fresh.bounds || self.width != fresh.width || self.height != fresh.height {
             return false;
         }
-        let stable = |area: Area| {
+        // 忽略整帧顶部 3% 的状态栏（时钟、通知图标），并放宽到 3% 像素变化容差。
+        let stable = |area: Area, skip_top: u32| {
             let mut changed = 0;
-            let limit = (area.width() * area.height()) / 50;
-            for y in area.top..area.bottom {
+            let limit = (area.width() * area.height()) / 33;
+            for y in area.top.max(skip_top)..area.bottom {
                 for x in area.left..area.right {
                     let i = ((y * self.width + x) * 3) as usize;
                     if (i..i + 3).any(|k| self.pixels[k].abs_diff(fresh.pixels[k]) > 24) {
@@ -923,20 +924,26 @@ impl Frame {
             }
             true
         };
-        stable(Area {
-            left: 0,
-            top: 0,
-            right: self.width,
-            bottom: self.height,
-        }) && points.iter().all(|&(x, y)| {
+        stable(
+            Area {
+                left: 0,
+                top: 0,
+                right: self.width,
+                bottom: self.height,
+            },
+            self.height * 3 / 100,
+        ) && points.iter().all(|&(x, y)| {
             x < self.width
                 && y < self.height
-                && stable(Area {
-                    left: x.saturating_sub(28),
-                    right: (x + 29).min(self.width),
-                    top: y.saturating_sub(28),
-                    bottom: (y + 29).min(self.height),
-                })
+                && stable(
+                    Area {
+                        left: x.saturating_sub(28),
+                        right: (x + 29).min(self.width),
+                        top: y.saturating_sub(28),
+                        bottom: (y + 29).min(self.height),
+                    },
+                    0,
+                )
         })
     }
 

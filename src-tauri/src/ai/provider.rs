@@ -337,10 +337,10 @@ fn parse_reply(buf: &[u8], format: Format) -> Result<Reply, String> {
     let tokens = data["usage"]["total_tokens"].as_u64();
     if format == Format::Tools {
         let calls = msg["tool_calls"].as_array().ok_or(UNSUPPORTED)?;
+        // 部分兼容接口会在 tool_calls 同时附带说明文字，只要恰好一个函数调用即可。
         if calls.len() != 1
             || calls[0]["type"] != "function"
             || !matches!(finish, Some("tool_calls" | "stop"))
-            || (!msg["content"].is_null() && msg["content"] != "")
         {
             return Err(UNSUPPORTED.into());
         }
@@ -389,13 +389,21 @@ pub async fn ai_probe(app: AppHandle, revision: String) -> Result<PublicConfig, 
         }
         let (sample, answer) = vision::sample()?;
         // 只用合成图探测图文联合调用。真实截图不因格式不兼容而重发。
+        // 回复允许附带解释或代码围栏，只核对提取出的 JSON 字段。
         let vision_tools = format == Format::Tools && ai.request(
             "调用 finish，result 填写从左到右的四个小写英文色名，用逗号连接，不加空格。色名只可为 red、green、blue、yellow。",
             "图片中四种颜色依次是什么？", Some(&sample), Format::Tools, true, &changed)
-            .is_ok_and(|r| serde_json::from_str::<Value>(&r.content).ok() == Some(json!({"action":"finish","result":answer})));
+            .is_ok_and(|r| policy::extract_json_object(&r.content).is_some_and(|v| {
+                v.get("action").and_then(Value::as_str) == Some("finish")
+                    && v.get("result").and_then(Value::as_str) == Some(answer.as_str())
+            }));
         let vision = vision_tools || ai.request("按从左到右的顺序判断四个色块。只输出 JSON，color 字段为四个小写英文色名，用逗号连接，不加空格。色名只可为 red、green、blue、yellow。",
             "图片中四种颜色依次是什么？", Some(&sample), format.for_observation(), false, &changed)
-            .is_ok_and(|r| serde_json::from_str::<Value>(&r.content).ok() == Some(json!({"color":answer})));
+            .is_ok_and(|r| policy::extract_json_object(&r.content).is_some_and(|v| {
+                v.get("color")
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| c.trim().eq_ignore_ascii_case(&answer))
+            }));
         let _guard = CONFIG_LOCK.lock().unwrap();
         if changed() { return Err("配置已变化，请重新测试".into()); }
         super::interrupt(&app, None, "模型能力已刷新，请重新开始");
