@@ -947,26 +947,35 @@ impl Frame {
         })
     }
 
-    // 会话标题或短消息只占全屏很小的面积。逐块复核，容许窄小的输入光标闪烁。
+    // 会话标题或短消息只占全屏很小的面积。逐块复核：忽略顶部状态栏（时钟、信号、电量）
+    // 和底部手势条附近的细小动画，并容许窄输入光标闪烁（高分辨率下约 6-8 像素宽）。
+    // 真实的新消息、标题或输入框文字变化会横跨更多列。
     pub fn same_message(&self, fresh: &Self) -> bool {
         if self.bounds != fresh.bounds || self.width != fresh.width || self.height != fresh.height {
             return false;
         }
-        for top in (0..self.height).step_by(48) {
+        let top = self.height * 3 / 100;
+        let bottom = self.height * 97 / 100;
+        for top_row in (0..self.height).step_by(48) {
+            let start = top_row.max(top);
+            let end = (top_row + 48).min(self.height).min(bottom);
+            if start >= end {
+                continue;
+            }
             for left in (0..self.width).step_by(48) {
                 let mut columns = 0u64;
                 let mut changed = 0;
-                for y in top..(top + 48).min(self.height) {
+                for y in start..end {
                     for x in left..(left + 48).min(self.width) {
                         let i = ((y * self.width + x) * 3) as usize;
                         if (i..i + 3).any(|k| self.pixels[k].abs_diff(fresh.pixels[k]) > 24) {
                             columns |= 1 << (x - left);
                             changed += 1;
-                            if changed > 18 && columns.count_ones() > 3 {
-                                return false;
-                            }
                         }
                     }
+                }
+                if changed > 24 && columns.count_ones() > 8 {
+                    return false;
                 }
             }
         }
@@ -1069,4 +1078,51 @@ pub(super) fn sample() -> Result<(Vec<u8>, String)> {
         .collect::<Vec<_>>();
     let answer = colors.map(|(name, _)| name).join(",");
     Ok((encode(288, 96, &row.repeat(96))?, answer))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(width: u32, height: u32) -> Frame {
+        Frame {
+            width,
+            height,
+            bounds: Area {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: height,
+            },
+            pixels: vec![10; (width * height * 3) as usize],
+        }
+    }
+
+    fn paint(frame: &mut Frame, x0: u32, x1: u32, y0: u32, y1: u32) {
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = ((y * frame.width + x) * 3) as usize;
+                frame.pixels[i..i + 3].copy_from_slice(&[250, 250, 250]);
+            }
+        }
+    }
+
+    #[test]
+    fn same_message_tolerates_cursor_and_status_bar() {
+        let base = frame(480, 480);
+        let mut fresh = frame(480, 480);
+        // 输入框里 6 像素宽的光标闪烁
+        paint(&mut fresh, 100, 106, 200, 240);
+        // 顶部状态栏时钟变化
+        paint(&mut fresh, 380, 440, 0, 8);
+        assert!(base.same_message(&fresh));
+    }
+
+    #[test]
+    fn same_message_detects_real_message_change() {
+        let base = frame(480, 480);
+        let mut fresh = frame(480, 480);
+        paint(&mut fresh, 100, 200, 200, 230);
+        assert!(!base.same_message(&fresh));
+    }
 }
