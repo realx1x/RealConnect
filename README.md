@@ -155,7 +155,7 @@ scrcpy 设备管家 —— 把原来那套 `connect.bat` / `recover_port.bat` / 
 - 点击开关交给组件自身；点到四周光晕由宿主兜底切换，用 `composedPath()` 判断是否落在组件内部按钮上，避免重复触发
 - 加载失败（WebGL2 与 Canvas2D 都不可用）时降级为一个普通的「白天 / 黑夜」按钮
 
-组件署名：设计参考 [Zsolt Kacso（kaolti）](https://x.com/kaolti/status/2119151022014894260)，源码为 LeiBox 的再实现。上游未标注可再分发许可，出处信息原样保留在 [ui/vendor/leibox/pixel-toggle](ui/vendor/leibox/pixel-toggle)，商业化使用前请确认授权。
+组件署名：设计参考 [Zsolt Kacso（kaolti）](https://x.com/kaolti/status/2119151022014894260)，源码为 LeiBox 的再实现。出处信息与上游许可原样保留在 [ui/vendor/leibox/pixel-toggle](ui/vendor/leibox/pixel-toggle)：LeiBox 采用 MIT + Commons Clause License Condition v1.0（Copyright (c) 2026 David Haz），允许作为应用的一部分使用，但禁止单独、打包或以移植版本形式再分发组件本身，不适用本仓库根目录的 MIT 许可。
 
 ### 主页操作：Liquid Call CTA
 
@@ -163,7 +163,7 @@ scrcpy 设备管家 —— 把原来那套 `connect.bat` / `recover_port.bat` / 
 
 - 完整 vanilla 源码保存在 `ui/vendor/leibox/liquid-call-cta`，由 `tools/leibox-vendor.mjs` 转换为浏览器可直接加载的 ES 模块，无新增依赖。
 - `ui/liquid-actions.js` 仅显示液态胶囊，隐藏演示图标与提示；点击转交原来的添加按钮。加载失败时保留原生按钮，页面卸载时销毁组件。
-- 保留原组件的 WebGL / Canvas2D 降级、键盘操作、减少动态效果支持，以及源码中的设计参考与字体许可声明。设计参考为 @val_soonafter，上游未核实单独的源码许可。
+- 保留原组件的 WebGL / Canvas2D 降级、键盘操作、减少动态效果支持，以及源码中的设计参考与字体许可声明。设计参考为 @val_soonafter。组件采用 LeiBox 的 MIT + Commons Clause License Condition v1.0（Copyright (c) 2026 David Haz，见 [LICENSE.md](ui/vendor/leibox/liquid-call-cta/LICENSE.md)），不适用本仓库根目录的 MIT 许可。
 
 ### 液态玻璃按钮
 
@@ -327,4 +327,16 @@ cargo build          # 产物 src-tauri/target/debug/realconnect.exe
 
 - 「修复无线连接」与断线后的端口恢复。执行 `adb tcpip` 时，手机的 ADB 服务会重启，连接短暂中断。
 - 「无线配对」（`adb pair`）需要手机端开启无线调试，支持扫码或配对码
+
+## 许可
+
+本仓库自身的代码采用 [MIT 许可](LICENSE)。以下第三方内容沿用各自许可，不适用根目录的 MIT 许可：
+
+| 内容 | 位置 | 许可 |
+|---|---|---|
+| LeiBox Pixel Toggle、Liquid Call CTA | `ui/vendor/leibox/pixel-toggle`、`ui/vendor/leibox/liquid-call-cta` | MIT + Commons Clause License Condition v1.0（Copyright (c) 2026 David Haz），见各自目录下的 `LICENSE.md` |
+| Liquid Glass Button、Liquid Glass Theme Toggle | `ui/vendor/leibox/liquid-glass-button`、`ui/vendor/leibox/liquid-glass-theme-toggle` | MIT（Copyright (c) 2026 Bilal Abdullah Gürşen） |
+| scrcpy、ADB、FFmpeg、SDL 等内置工具 | `src-tauri/resources/scrcpy/` | 见 [资源说明](src-tauri/resources/scrcpy/README.md) 与 `licenses/` |
+
+LeiBox 的 Commons Clause 允许将组件作为应用的一部分使用（含商业用途），但禁止单独、打包或以移植版本形式再分发组件本身。如需再分发这些组件，请另行获得上游授权。
 
