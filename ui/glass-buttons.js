@@ -4,7 +4,8 @@ import {
 } from "./vendor/leibox/liquid-glass-button/engine.js";
 import { drawAround } from "./vendor/leibox/liquid-glass-button/dom-snapshot.js";
 
-const selector = "button:not(#btn-add, #veil-cancel, .titlebar__button, .glass-input__clear)";
+// AI 助手视图里的会话、菜单、滑块档位等按钮使用平面样式（参照 Deep Agent Composer），不套液态玻璃。
+const selector = "button:not(#btn-add, #veil-cancel, .titlebar__button, .glass-input__clear, #view-ai button, #dlg-ai-config .ai-profile)";
 const engine = getGlassEngine();
 const views = new Map();
 
