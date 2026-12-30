@@ -550,32 +550,106 @@ const aiAssistant = (() => {
     select.disabled = active() || !list.length;
   }
 
-  function fillModelSelect(session) {
-    const select = $("ai-model-select");
-    if (!select) return;
-    const options = profiles.map(p => new Option(`${p.name} · ${p.model}${p.enabled ? "" : "（未启用）"}`, p.id));
-    if (!options.length) options.push(new Option("未配置模型", ""));
-    select.replaceChildren(...options);
+  const effortLabel = (session) => `${EFFORT_TEXT[effortOf(session)] || "关闭"}${session?.effort ? "" : "（默认）"}`;
+
+  // 模型与推理强度共用一个弹出面板（参照 Deep Agent Composer 的 ModelThinkingSelector）。
+  function fillModelMenu(session) {
+    const list = $("ai-model-list");
+    if (!list) return;
     if (session) {
       const usable = profiles.find(p => p.id === session.profileId) || profiles.find(p => p.enabled) || profiles[0] || null;
       const nextId = usable?.id || "";
       if (session.profileId !== nextId) { session.profileId = nextId; saveSessions(); }
-      select.value = nextId;
     }
-    select.disabled = active();
+    const p = profileOf(session);
+    const disabled = active();
+    const label = $("ai-model-label");
+    if (label) label.textContent = p ? (p.name || p.model) : "未配置模型";
+    const effortText = $("ai-model-effort-label");
+    if (effortText) effortText.textContent = EFFORT_TEXT[effortOf(session)] || "关闭";
+    const btn = $("ai-model-btn");
+    if (btn) {
+      btn.disabled = disabled;
+      btn.title = p ? `${p.name || p.model} · ${p.model} · ${effortLabel(session)}` : "未配置模型";
+    }
+    if (!profiles.length) {
+      const empty = document.createElement("div");
+      empty.className = "ai-model-item ai-model-item--empty";
+      empty.textContent = "还没有模型档案";
+      list.replaceChildren(empty);
+      return;
+    }
+    list.replaceChildren(...profiles.map(item => {
+      const selected = item.id === p?.id;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ai-model-item";
+      b.setAttribute("role", "menuitemradio");
+      b.setAttribute("aria-checked", String(selected));
+      b.disabled = disabled;
+      b.title = item.model;
+      const name = document.createElement("span");
+      name.className = "ai-model-item__name";
+      name.textContent = item.name || item.model;
+      b.append(name);
+      if (!item.enabled) {
+        const off = document.createElement("small");
+        off.textContent = "未启用";
+        b.append(off);
+      }
+      if (selected) {
+        const check = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        check.setAttribute("viewBox", "0 0 24 24");
+        check.setAttribute("class", "ai-check");
+        check.setAttribute("aria-hidden", "true");
+        check.innerHTML = '<path d="m5 12 5 5L20 7" />';
+        b.append(check);
+      }
+      b.onclick = () => {
+        const s = current();
+        if (!s || active()) return;
+        s.profileId = item.id;
+        s.updatedAt = Date.now();
+        saveSessions();
+        refreshComposer();
+        renderSessionList();
+      };
+      return b;
+    }));
   }
 
   function fillEffort(session) {
+    const root = $("ai-effort");
     const range = $("ai-effort-range");
-    const label = $("ai-effort-value");
-    if (!range || !label) return;
+    if (!root || !range) return;
     const effort = effortOf(session);
     const index = Math.max(0, EFFORTS.indexOf(effort));
+    const ratio = index / (EFFORTS.length - 1);
+    root.style.setProperty("--ratio", ratio.toFixed(4));
+    if (index === EFFORTS.length - 1) root.setAttribute("data-maximum", "");
+    else root.removeAttribute("data-maximum");
+    const disabled = active();
+    root.toggleAttribute("data-disabled", disabled);
     range.value = String(index);
-    range.disabled = active();
-    const isDefault = !session?.effort;
-    label.textContent = `${EFFORT_TEXT[effort]}${isDefault ? "（默认）" : ""}`;
-    range.title = EFFORTS.map((e, i) => `${i + 1}. ${e}（${EFFORT_TEXT[e]}）`).join("\n");
+    range.disabled = disabled;
+    range.setAttribute("aria-valuetext", effort);
+    for (const b of $("ai-effort-stops")?.children || []) {
+      b.setAttribute("aria-pressed", String(b.dataset.effort === effort));
+      b.disabled = disabled;
+    }
+  }
+
+  function setEffort(effort) {
+    const s = current();
+    if (!s || active()) return;
+    if (!EFFORTS.includes(effort)) return;
+    s.effort = effort;
+    s.updatedAt = Date.now();
+    saveSessions();
+    fillEffort(s);
+    const text = $("ai-model-effort-label");
+    if (text) text.textContent = EFFORT_TEXT[effort] || "关闭";
+    renderSessionHeader(s);
   }
 
   function fillPermission(session) {
@@ -588,7 +662,7 @@ const aiAssistant = (() => {
       btn.disabled = active() || !dev || savingPermission;
       btn.classList.toggle("is-full", full);
     }
-    for (const item of $("ai-perm-menu")?.children || []) {
+    for (const item of $("ai-perm-menu")?.querySelectorAll("[data-perm]") || []) {
       item.setAttribute("aria-checked", String((item.dataset.perm === "full") === full));
     }
   }
@@ -598,7 +672,7 @@ const aiAssistant = (() => {
     let session = current();
     if (!session) session = newSession();
     fillDeviceSelect(session);
-    fillModelSelect(session);
+    fillModelMenu(session);
     fillEffort(session);
     fillPermission(session);
     const p = profileOf(session);
@@ -608,9 +682,6 @@ const aiAssistant = (() => {
       else if (!ready(p)) note.textContent = `模型「${p.name}」尚未通过测试，请在模型配置中点击「测试能力」。`;
       else note.textContent = `${capabilityText(p)} · ${p.baseUrl}/chat/completions · 视觉任务会自动发送主屏截图，请留意屏幕隐私。`;
     }
-    const dev = deviceOf(session);
-    const locked = deviceReadOnly(dev);
-    if ($("ai-effort")) $("ai-effort").classList.toggle("is-disabled", active());
     updateComposerState();
     updateContext();
     renderSessionHeader(session);
@@ -915,13 +986,22 @@ const aiAssistant = (() => {
   }
 
   function closeMenus() {
-    for (const id of ["ai-perm-menu", "ai-quick-menu"]) {
-      const menu = $(id);
+    for (const [menuId, btnId] of [["ai-perm-menu", "ai-perm-btn"], ["ai-quick-menu", "ai-quick-btn"], ["ai-model-menu", "ai-model-btn"]]) {
+      const menu = $(menuId);
       if (menu && !menu.hidden) {
         menu.hidden = true;
-        $(id === "ai-perm-menu" ? "ai-perm-btn" : "ai-quick-btn")?.setAttribute("aria-expanded", "false");
+        $(btnId)?.setAttribute("aria-expanded", "false");
       }
     }
+  }
+
+  function toggleMenu(menuId, btnId) {
+    const menu = $(menuId);
+    const open = menu.hidden;
+    closeMenus();
+    menu.hidden = !open;
+    $(btnId).setAttribute("aria-expanded", String(open));
+    return open;
   }
 
   function bind() {
@@ -943,24 +1023,21 @@ const aiAssistant = (() => {
       s.deviceId = e.target.value; s.updatedAt = Date.now(); saveSessions();
       refreshComposer(); renderSessionList();
     };
-    $("ai-model-select").onchange = (e) => {
-      const s = current(); if (!s) return;
-      s.profileId = e.target.value; s.updatedAt = Date.now(); saveSessions();
-      refreshComposer();
+    $("ai-model-btn").onclick = (e) => {
+      e.stopPropagation();
+      if ($("ai-model-btn").disabled) return;
+      if (toggleMenu("ai-model-menu", "ai-model-btn")) fillModelMenu(current());
     };
-    $("ai-effort-range").oninput = (e) => {
-      const s = current(); if (!s) return;
-      s.effort = EFFORTS[Number(e.target.value)] || "none";
-      fillEffort(s); renderSessionHeader(s);
+    $("ai-model-menu").onclick = (e) => e.stopPropagation();
+    $("ai-effort-range").oninput = (e) => setEffort(EFFORTS[Number(e.target.value)] || "none");
+    $("ai-effort-stops").onclick = (e) => {
+      const b = e.target.closest("[data-effort]");
+      if (b && !b.disabled) setEffort(b.dataset.effort);
     };
-    $("ai-effort-range").onchange = () => saveSessions();
     $("ai-perm-btn").onclick = (e) => {
       e.stopPropagation();
-      const menu = $("ai-perm-menu");
-      const open = menu.hidden;
-      closeMenus();
-      menu.hidden = !open;
-      $("ai-perm-btn").setAttribute("aria-expanded", String(open));
+      if ($("ai-perm-btn").disabled) return;
+      toggleMenu("ai-perm-menu", "ai-perm-btn");
     };
     $("ai-perm-menu").onclick = (e) => {
       const item = e.target.closest("[data-perm]");
@@ -971,13 +1048,10 @@ const aiAssistant = (() => {
     $("ai-quick-btn").onclick = (e) => {
       e.stopPropagation();
       const menu = $("ai-quick-menu");
-      const open = menu.hidden;
-      closeMenus();
-      menu.hidden = !open;
-      $("ai-quick-btn").setAttribute("aria-expanded", String(open));
+      if (!toggleMenu("ai-quick-menu", "ai-quick-btn")) return;
       const dev = deviceOf(current());
       const locked = deviceReadOnly(dev);
-      for (const item of menu.children) item.disabled = Boolean(item.hasAttribute("data-requires-control") && locked);
+      for (const item of menu.querySelectorAll("[data-shortcut]")) item.disabled = Boolean(item.hasAttribute("data-requires-control") && locked);
     };
     $("ai-quick-menu").onclick = (e) => {
       const item = e.target.closest("[data-shortcut]");

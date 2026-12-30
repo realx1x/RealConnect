@@ -136,38 +136,83 @@
           <div class="ai-messages" id="ai-messages" role="log" aria-live="polite" aria-relevant="additions text"></div>
           <form class="ai-composer" id="ai-composer" autocomplete="off">
             <div class="ai-composer__panel">
-              <textarea id="ai-input" rows="2" maxlength="500" spellcheck="false" placeholder="描述要手机做什么，例如：打开微信，找到文件传输助手，输入 123 并发送" aria-label="给 AI 助手的指令" data-glass-skip></textarea>
+              <textarea id="ai-input" rows="3" maxlength="500" spellcheck="false" placeholder="尽管问…例如：打开微信，找到文件传输助手，输入 123 并发送" aria-label="给 AI 助手的指令" data-glass-skip></textarea>
               <div class="ai-composer__bar">
                 <div class="ai-composer__controls">
-                  <div class="ai-chip-wrap">
-                    <button type="button" class="ai-chip" id="ai-perm-btn" aria-haspopup="menu" aria-expanded="false" title="助手权限">
-                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-3 8-7 10-4-2-7-5.6-7-10V6l7-3Z" /></svg>
-                      <span id="ai-perm-label">请求批准</span>
+                  <div class="ai-menu-wrap">
+                    <button type="button" class="ai-round-btn" id="ai-quick-btn" aria-haspopup="menu" aria-expanded="false" title="快捷任务" aria-label="快捷任务">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
                     </button>
-                    <div class="ai-menu" id="ai-perm-menu" role="menu" hidden>
+                    <div class="ai-menu ai-menu--up" id="ai-quick-menu" role="menu" hidden>
+                      <div class="ai-menu__label">快捷任务</div>
+                      <button type="button" role="menuitem" data-shortcut="screen">识别当前页面</button>
+                      <button type="button" role="menuitem" data-shortcut="info">设备概况</button>
+                      <button type="button" role="menuitem" data-shortcut="battery">电池状态</button>
+                      <button type="button" role="menuitem" data-shortcut="storage">剩余容量</button>
+                      <button type="button" role="menuitem" data-shortcut="readDark">查询深色模式</button>
+                      <button type="button" role="menuitem" data-shortcut="lowBattery" data-requires-control>低电量时打开设置</button>
+                      <button type="button" role="menuitem" data-shortcut="wechat" data-requires-control>检查微信通知</button>
+                      <button type="button" role="menuitem" data-shortcut="darkOn" data-requires-control>开启深色模式</button>
+                      <button type="button" role="menuitem" data-shortcut="darkOff" data-requires-control>关闭深色模式</button>
+                    </div>
+                  </div>
+                  <div class="ai-menu-wrap">
+                    <button type="button" class="ai-pill-btn" id="ai-perm-btn" aria-haspopup="menu" aria-expanded="false" title="助手权限">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13V6.5a1.5 1.5 0 0 1 3 0V11m0-5.5v-1a1.5 1.5 0 0 1 3 0V11m0-4.5a1.5 1.5 0 0 1 3 0V15c0 3.3-2.7 6-6 6h-.5a6 6 0 0 1-4.8-2.4L4 14.5a1.6 1.6 0 0 1 2.4-2.1L8 14" /></svg>
+                      <span id="ai-perm-label">请求批准</span>
+                      <svg class="ai-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+                    </button>
+                    <div class="ai-menu ai-menu--up" id="ai-perm-menu" role="menu" hidden>
+                      <div class="ai-menu__label">权限</div>
                       <button type="button" role="menuitemradio" aria-checked="true" data-perm="ask"><span><strong>请求批准</strong><small>每次操作手机前询问，批准一次只执行一步</small></span></button>
                       <button type="button" role="menuitemradio" aria-checked="false" data-perm="full"><span><strong>完全控制</strong><small>自动执行普通操作，发送消息前仍会确认</small></span></button>
                     </div>
                   </div>
-                  <label class="ai-chip ai-chip--select" title="执行设备">
+                  <label class="ai-pill-btn ai-pill-btn--select" title="执行设备">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5" /><path d="M11 18.5h2" /></svg>
                     <select id="ai-device-select" aria-label="执行设备"></select>
+                    <svg class="ai-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
                   </label>
-                  <label class="ai-chip ai-chip--select" title="模型">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 5.4L20 9l-4.4 3.8L17 19l-5-3-5 3 1.4-6.2L4 9l5.8-.6L12 3Z" /></svg>
-                    <select id="ai-model-select" aria-label="模型"></select>
-                  </label>
-                  <div class="ai-effort" id="ai-effort" title="思考强度">
-                    <span class="ai-effort__label">思考</span>
-                    <input type="range" id="ai-effort-range" min="0" max="5" step="1" aria-label="思考强度" />
-                    <span class="ai-effort__value" id="ai-effort-value">none</span>
-                  </div>
                 </div>
                 <div class="ai-composer__actions">
                   <span class="ai-context" id="ai-context" title="本次任务的模型调用次数">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /></svg>
                     <span id="ai-context-text">0/20</span>
                   </span>
+                  <div class="ai-menu-wrap">
+                    <button type="button" class="ai-pill-btn ai-model-btn" id="ai-model-btn" aria-haspopup="menu" aria-expanded="false" title="模型与推理强度">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 5.4L20 9l-4.4 3.8L17 19l-5-3-5 3 1.4-6.2L4 9l5.8-.6L12 3Z" /></svg>
+                      <span id="ai-model-label">未配置模型</span>
+                      <span class="ai-model-btn__effort" id="ai-model-effort-label">关闭</span>
+                      <svg class="ai-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+                    </button>
+                    <div class="ai-menu ai-menu--up ai-menu--right ai-model-menu" id="ai-model-menu" role="menu" hidden>
+                      <div class="ai-menu__section">
+                        <div class="ai-menu__label">模型</div>
+                        <div class="ai-model-list" id="ai-model-list" role="group" aria-label="模型"></div>
+                      </div>
+                      <div class="ai-menu__divider"></div>
+                      <div class="ai-menu__section">
+                        <div class="ai-menu__label">推理强度</div>
+                        <div class="ai-effort" id="ai-effort">
+                          <div class="ai-effort__track" aria-hidden="true">
+                            <span class="ai-effort__fill"></span>
+                            <span class="ai-effort__dots"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                            <span class="ai-effort__thumb"></span>
+                          </div>
+                          <input type="range" id="ai-effort-range" min="0" max="5" step="1" aria-label="推理强度" />
+                          <div class="ai-effort__stops" id="ai-effort-stops">
+                            <button type="button" data-effort="none">关闭</button>
+                            <button type="button" data-effort="low">低</button>
+                            <button type="button" data-effort="medium">中</button>
+                            <button type="button" data-effort="high">高</button>
+                            <button type="button" data-effort="xhigh">超高</button>
+                            <button type="button" data-effort="max">最大</button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                   <button type="submit" class="ai-send" id="ai-send" title="发送" aria-label="发送">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
                   </button>
@@ -178,20 +223,6 @@
               </div>
             </div>
             <div class="ai-composer__meta">
-              <div class="ai-quick" id="ai-quick">
-                <button type="button" class="ai-quick__btn" id="ai-quick-btn" aria-haspopup="menu" aria-expanded="false">快捷任务</button>
-                <div class="ai-menu ai-menu--up" id="ai-quick-menu" role="menu" hidden>
-                  <button type="button" role="menuitem" data-shortcut="screen">识别当前页面</button>
-                  <button type="button" role="menuitem" data-shortcut="info">设备概况</button>
-                  <button type="button" role="menuitem" data-shortcut="battery">电池状态</button>
-                  <button type="button" role="menuitem" data-shortcut="storage">剩余容量</button>
-                  <button type="button" role="menuitem" data-shortcut="readDark">查询深色模式</button>
-                  <button type="button" role="menuitem" data-shortcut="lowBattery" data-requires-control>低电量时打开设置</button>
-                  <button type="button" role="menuitem" data-shortcut="wechat" data-requires-control>检查微信通知</button>
-                  <button type="button" role="menuitem" data-shortcut="darkOn" data-requires-control>开启深色模式</button>
-                  <button type="button" role="menuitem" data-shortcut="darkOff" data-requires-control>关闭深色模式</button>
-                </div>
-              </div>
               <small id="ai-composer-note"></small>
             </div>
           </form>
