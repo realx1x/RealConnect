@@ -911,11 +911,13 @@ impl Frame {
         if self.bounds != fresh.bounds || self.width != fresh.width || self.height != fresh.height {
             return false;
         }
-        // 忽略整帧顶部 3% 的状态栏（时钟、通知图标），并放宽到 3% 像素变化容差。
-        let stable = |area: Area, skip_top: u32| {
+        // 整帧核对忽略顶部 15% 的通知横幅/状态栏区域和底部 3% 手势条，允许 8% 像素变化；
+        // 落点附近仍按原阈值严格核对，横幅遮住目标或页面整体切换时仍会判定为变化。
+        let stable = |area: Area, skip_top: u32, skip_bottom: u32, divisor: u32| {
             let mut changed = 0;
-            let limit = (area.width() * area.height()) / 33;
-            for y in area.top.max(skip_top)..area.bottom {
+            let limit = (area.width() * area.height()) / divisor;
+            let bottom = area.bottom.min(skip_bottom);
+            for y in area.top.max(skip_top)..bottom {
                 for x in area.left..area.right {
                     let i = ((y * self.width + x) * 3) as usize;
                     if (i..i + 3).any(|k| self.pixels[k].abs_diff(fresh.pixels[k]) > 24) {
@@ -935,7 +937,9 @@ impl Frame {
                 right: self.width,
                 bottom: self.height,
             },
-            self.height * 3 / 100,
+            self.height * 15 / 100,
+            self.height * 97 / 100,
+            12,
         ) && points.iter().all(|&(x, y)| {
             x < self.width
                 && y < self.height
@@ -947,6 +951,8 @@ impl Frame {
                         bottom: (y + 29).min(self.height),
                     },
                     0,
+                    self.height,
+                    33,
                 )
         })
     }
@@ -1128,5 +1134,23 @@ mod tests {
         let mut fresh = frame(480, 480);
         paint(&mut fresh, 100, 200, 200, 230);
         assert!(!base.same_message(&fresh));
+    }
+
+    #[test]
+    fn matches_tolerates_notification_banner_but_not_page_change() {
+        let base = frame(480, 480);
+        let mut banner = frame(480, 480);
+        // 顶部通知横幅（位于忽略的顶部 15% 区域内）
+        paint(&mut banner, 0, 480, 20, 70);
+        assert!(base.matches(&banner, &[]));
+        // 页面主体大面积变化仍判定为变化
+        let mut page = frame(480, 480);
+        paint(&mut page, 0, 480, 200, 320);
+        assert!(!base.matches(&page, &[]));
+        // 落点附近的小范围变化即使整帧通过也要拦截
+        let mut spot = frame(480, 480);
+        paint(&mut spot, 100, 120, 200, 220);
+        assert!(base.matches(&spot, &[]));
+        assert!(!base.matches(&spot, &[(110, 210)]));
     }
 }

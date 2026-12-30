@@ -1059,7 +1059,7 @@ impl Worker {
                 self.visual.stale = 0;
             } else {
                 self.visual.stale += 1;
-                if self.visual.stale >= 2 {
+                if self.visual.stale >= 3 {
                     return partial("画面连续变化，已丢弃未执行的动作，请在页面稳定后重试。");
                 }
                 self.note("checking", "画面已变化，旧动作已丢弃，正在重新截图")?;

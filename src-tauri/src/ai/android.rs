@@ -594,8 +594,17 @@ fi"#
             // 发送前不做像素比对，改为让模型对最新截图做语义核对。
             self.verify_send_state(focus, frame, recipient, text, *x, *y)?;
         } else {
-            let fresh = self.visual_frame(focus)?;
-            let stable = frame.matches(&fresh, &tool.points());
+            let points = tool.points();
+            let mut stable = frame.matches(&self.visual_frame(focus)?, &points);
+            // 通知横幅、页面切换动画或列表惯性可能让画面短暂变化：稍等后重新截图复核，
+            // 仍不稳定才丢弃动作。
+            for _ in 0..2 {
+                if stable {
+                    break;
+                }
+                self.wait(700)?;
+                stable = frame.matches(&self.visual_frame(focus)?, &points);
+            }
             if !stable {
                 return Ok(false);
             }
