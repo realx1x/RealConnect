@@ -331,7 +331,9 @@ pub(super) fn launch_name(goal: &str) -> Option<&str> {
         .trim_matches(['「', '」', '“', '”', '"', '《', '》'])
         .trim();
     let lower = name.to_lowercase();
-    if !literal(goal, name)
+    // 应用名不可能太长；长句通常把“打开应用 + 后续动作”连写（如“打开小黑盒看看首页帖子”），交给视觉流程处理。
+    if name.chars().count() > 24
+        || !literal(goal, name)
         || requests_send(name)
         || name.contains([
             '，', ',', '。', '；', ';', '？', '?', '！', '!', '、', '：', ':', '/',
@@ -354,6 +356,20 @@ pub(super) fn launch_name(goal: &str) -> Option<&str> {
             "如何",
             "哪里",
             "在哪",
+            "看看",
+            "看一下",
+            "看下",
+            "查看",
+            "浏览",
+            "逛逛",
+            "读一下",
+            "说说",
+            "讲讲",
+            "介绍",
+            "一下",
+            "帮我",
+            "给我",
+            "顺便",
             " and ",
             " then ",
         ]
@@ -372,11 +388,27 @@ pub(super) fn launch_name(goal: &str) -> Option<&str> {
 
 // 只提前执行明确的首个启动动作，后面的目标仍完整交给视觉模型。
 pub(super) fn leading_app(goal: &str) -> Option<&str> {
-    let (first, rest) = goal.split_once(['，', ',', '。', '；', ';', '、', '\n'])?;
-    if rest.trim().is_empty() {
+    if let Some((first, rest)) = goal.split_once(['，', ',', '。', '；', ';', '、', '\n']) {
+        if !rest.trim().is_empty() {
+            if let Some(name) = launch_name(first.trim()) {
+                return Some(name);
+            }
+        }
+    }
+    // 没有标点时，在常见衔接词前切分：“打开小黑盒看看首页帖子” → “打开小黑盒” + “看看…”。
+    let mut cut: Option<usize> = None;
+    for marker in ["看看", "看一下", "看下", "查看", "浏览", "逛逛", "然后", "并且", "顺便"] {
+        if let Some(index) = goal.find(marker) {
+            if index > 0 && cut.is_none_or(|current| index < current) {
+                cut = Some(index);
+            }
+        }
+    }
+    let index = cut?;
+    if goal[index..].trim().is_empty() {
         return None;
     }
-    launch_name(first.trim())
+    launch_name(goal[..index].trim())
 }
 
 pub(super) fn requests_send(goal: &str) -> bool {
@@ -612,6 +644,19 @@ mod tests {
         assert!(simple_local("打开深色模式").is_none());
         assert!(simple_local("打开设置").is_none());
         assert!(simple_local("帮我把电量显示在状态栏").is_none());
+    }
+
+    #[test]
+    fn launch_name_rejects_compound_goals_and_leading_app_splits_them() {
+        // 没有标点、动作连写的长句不能被当成应用名。
+        let goal = "打开小黑盒看看首页前三个帖子讲了什么";
+        assert_eq!(launch_name(goal), None);
+        assert_eq!(leading_app(goal), Some("小黑盒"));
+        // 正常的单应用启动仍然命中。
+        assert_eq!(launch_name("打开微信"), Some("微信"));
+        assert_eq!(launch_name("打开 哔哩哔哩"), Some("哔哩哔哩"));
+        assert_eq!(leading_app("打开微信，进入朋友圈"), Some("微信"));
+        assert_eq!(leading_app("打开微信"), None);
     }
 }
 
