@@ -573,13 +573,18 @@ fi"#
         }
         if matches!(tool, Tool::Home {} | Tool::Back {}) {
             self.verify_page(focus)?;
+        } else if let Tool::SendMessage {
+            recipient,
+            text,
+            x,
+            y,
+        } = tool
+        {
+            // 发送前不做像素比对，改为让模型对最新截图做语义核对。
+            self.verify_send_state(focus, frame, recipient, text, *x, *y)?;
         } else {
             let fresh = self.visual_frame(focus)?;
             let stable = frame.matches(&fresh, &tool.points());
-            if matches!(tool, Tool::SendMessage { .. }) && (!stable || !frame.same_message(&fresh))
-            {
-                return Err("确认期间聊天画面发生变化，未点击发送。".into());
-            }
             if !stable {
                 return Ok(false);
             }

@@ -869,6 +869,10 @@ impl Frame {
         encode(self.width, self.height, &self.pixels)
     }
 
+    pub fn same_shape(&self, other: &Self) -> bool {
+        self.bounds == other.bounds && self.width == other.width && self.height == other.height
+    }
+
     // 仅为本地操作确认标出落点，标记不会进入模型看到的截图。
     pub fn marked(&self, points: &[(u32, u32)]) -> Result<Vec<u8>> {
         let mut pixels = self.pixels.clone();
