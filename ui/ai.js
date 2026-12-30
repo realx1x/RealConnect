@@ -30,8 +30,10 @@ const phoneAssistant = (() => {
     const c = config?.config;
     if (!c || c.format === "untested") return "待测试";
     const base = c.format === "text" ? "只读解读和建议" : c.format === "tools" ? "文本 · 工具调用" : "文本 · 结构化任务";
-    if (!c.vision) return base + " · 未确认识图";
-    return c.format === "text" ? "截图解读" : c.visionTools ? "截图解读 · 视觉工具调用" : "截图解读 · 结构化操作";
+    const effort = { none: "思考关闭", low: "思考低", medium: "思考中", high: "思考高" }[c.reasoningEffort];
+    const suffix = effort ? ` · ${effort}` : "";
+    if (!c.vision) return base + " · 未确认识图" + suffix;
+    return (c.format === "text" ? "截图解读" : c.visionTools ? "截图解读 · 视觉工具调用" : "截图解读 · 结构化操作") + suffix;
   };
   const message = (value, failed = false) => {
     text("ai-config-message", value);
@@ -40,7 +42,8 @@ const phoneAssistant = (() => {
   function configButtons() {
     const c = config?.config;
     const dirty = !c || $("ai-base").value.trim() !== c.baseUrl || $("ai-model").value.trim() !== c.model ||
-      $("ai-key").value !== "" || $("ai-enabled").checked !== c.enabled;
+      $("ai-key").value !== "" || $("ai-enabled").checked !== c.enabled ||
+      $("ai-reasoning").value !== (c.reasoningEffort || "");
     $("ai-probe").disabled = configuring || dirty || !c?.enabled;
     $("ai-save").disabled = configuring;
     $("ai-forget").disabled = configuring || !config?.hasKey;
@@ -56,6 +59,7 @@ const phoneAssistant = (() => {
     config = result;
     $("ai-base").value = result.config.baseUrl;
     $("ai-model").value = result.config.model;
+    $("ai-reasoning").value = result.config.reasoningEffort || "";
     $("ai-key").value = "";
     $("ai-key").placeholder = result.hasKey ? "已保存 · 留空保留原密钥" : "本机服务可留空";
     $("ai-enabled").checked = result.config.enabled;
@@ -94,7 +98,7 @@ const phoneAssistant = (() => {
       event.preventDefault();
       const key = $("ai-key").value.trim() || null;
       const args = { baseUrl: $("ai-base").value.trim(), model: $("ai-model").value.trim(),
-        enabled: $("ai-enabled").checked, key };
+        enabled: $("ai-enabled").checked, key, reasoningEffort: $("ai-reasoning").value };
       $("ai-key").value = "";
       await configCommand("ai_save_config", args, "正在保存…", () =>
         !config.config.enabled ? "已保存，模型处于关闭状态。" : ready() ? "配置已保存。" : "配置已保存，请点击「测试能力」。");

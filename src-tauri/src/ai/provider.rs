@@ -31,6 +31,9 @@ pub struct Config {
     pub vision: bool,
     pub vision_tools: bool,
     pub revision: String,
+    /// 空字符串表示不发送参数，由服务商决定；否则为 none / low / medium / high。
+    #[serde(default)]
+    pub reasoning_effort: String,
 }
 
 #[derive(Serialize)]
@@ -115,12 +118,17 @@ pub fn ai_save_config(
     model: String,
     enabled: bool,
     key: Option<String>,
+    reasoning_effort: Option<String>,
 ) -> Result<PublicConfig, String> {
     let key = key.map(Zeroizing::new);
     let base_url = normalize(&base_url)?;
     let model = model.trim().to_string();
     if model.is_empty() || model.len() > 160 || model.chars().any(char::is_control) {
         return Err("请填写服务商提供的模型 ID".into());
+    }
+    let reasoning_effort = reasoning_effort.unwrap_or_default().trim().to_ascii_lowercase();
+    if !matches!(reasoning_effort.as_str(), "" | "none" | "low" | "medium" | "high") {
+        return Err("思考模式参数无效".into());
     }
     let _guard = CONFIG_LOCK.lock().unwrap();
     let old = get(&app);
@@ -145,6 +153,7 @@ pub fn ai_save_config(
         base_url,
         model,
         enabled,
+        reasoning_effort,
         revision: super::id(),
         ..Default::default()
     };
@@ -218,10 +227,17 @@ impl Provider {
         if rustls::crypto::CryptoProvider::get_default().is_none() {
             let _ = rustls::crypto::ring::default_provider().install_default();
         }
+        // 思考模式响应更慢，按档位放宽单次请求超时；关闭或默认仍为 20 秒。
+        let seconds = match config.reasoning_effort.as_str() {
+            "low" => 60,
+            "medium" => 90,
+            "high" => 120,
+            _ => 20,
+        };
         let mut builder = Client::builder()
             .redirect(redirect::Policy::none())
             .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(20))
+            .timeout(Duration::from_secs(seconds))
             .retry(reqwest::retry::never());
         if local {
             builder = builder.no_proxy();
@@ -260,6 +276,9 @@ impl Provider {
             "model":self.config.model, "stream":false,
             "messages":[{"role":"system","content":system},{"role":"user","content":content}]
         });
+        if !self.config.reasoning_effort.is_empty() {
+            payload["reasoning_effort"] = json!(self.config.reasoning_effort);
+        }
         if format == Format::Json {
             payload["response_format"] = json!({"type":"json_object"});
         } else if format == Format::Tools {
@@ -365,13 +384,26 @@ fn parse_reply(buf: &[u8], format: Format) -> Result<Reply, String> {
     }
     let content = msg["content"]
         .as_str()
-        .map(str::trim)
+        .map(strip_thinking)
+        .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty() && s.len() <= 16_384)
         .ok_or("模型结果为空或过长")?;
-    Ok(Reply {
-        content: content.to_owned(),
-        tokens,
-    })
+    Ok(Reply { content, tokens })
+}
+
+// 部分思考模型把推理过程内联在 content 的 <think>…</think> 中，只保留最终回答。
+fn strip_thinking(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("<think>") {
+        out.push_str(&rest[..start]);
+        let Some(end) = rest[start..].find("</think>") else {
+            return out;
+        };
+        rest = &rest[start + end + "</think>".len()..];
+    }
+    out.push_str(rest);
+    out
 }
 
 #[tauri::command]
@@ -425,5 +457,29 @@ impl Format {
         } else {
             self
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_inline_thinking_blocks() {
+        assert_eq!(
+            strip_thinking("<think>先想一想 {不是json}</think>\n{\"action\":\"battery\"}"),
+            "\n{\"action\":\"battery\"}"
+        );
+        assert_eq!(strip_thinking("plain"), "plain");
+        assert_eq!(strip_thinking("<think>unterminated"), "");
+    }
+
+    #[test]
+    fn config_keeps_reasoning_effort_field() {
+        let config: Config = serde_json::from_str("{\"enabled\":true}").unwrap();
+        assert_eq!(config.reasoning_effort, "");
+        let config: Config =
+            serde_json::from_str("{\"reasoningEffort\":\"high\"}").unwrap();
+        assert_eq!(config.reasoning_effort, "high");
     }
 }
