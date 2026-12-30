@@ -526,8 +526,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            ai::provider::ai_get_config,
-            ai::provider::ai_save_config,
+            ai::provider::ai_list_profiles,
+            ai::provider::ai_save_profile,
+            ai::provider::ai_delete_profile,
             ai::provider::ai_forget_key,
             ai::provider::ai_probe,
             ai::ai_set_permission,

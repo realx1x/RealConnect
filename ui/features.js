@@ -187,7 +187,7 @@ async function disconnectDevice(dev) {
 
 async function useTool(dev, tool) {
   const id = dev.id;
-  if (tool === "ai") return phoneAssistant.open(dev);
+  if (tool === "ai") return aiAssistant.openForDevice(dev);
   if (tool === "files" || tool === "apps") return openLibrary(dev, tool);
   if (tool === "unlock") return openUnlock(dev);
   if (tool === "repair") return openWirelessRepair(dev);
@@ -287,7 +287,7 @@ function bindUnlock() {
 }
 
 function bindFeatures() {
-  phoneAssistant.bind();
+  aiAssistant.bind();
   bindUnlock();
   bindLibrary();
   bindPreferences();
@@ -516,7 +516,7 @@ async function checkUpdate(automatic) {
     const snap = S.snap;
     const active = snap.pending.length || snap.scrcpyRunning.length || snap.recording.length || snap.appWindows.length;
     const unattended = automatic && snap.settings.autoInstall;
-    if (activeTransfers || phoneAssistant.active() || (automatic && (document.querySelector("dialog[open]") || busyDepth || active ||
+    if (activeTransfers || aiAssistant.active() || (automatic && (document.querySelector("dialog[open]") || busyDepth || active ||
         currentView() !== "main" || snap.settings.startupDevice || !snap.settings.autoUpdate))) {
       report(`发现新版本 ${version}，可在「设置 → 偏好与更新」中安装`, "info");
       return;

@@ -2,17 +2,25 @@ use std::{io, ptr, slice, str};
 use windows_sys::Win32::{Foundation::ERROR_NOT_FOUND, Security::Credentials::*};
 use zeroize::{Zeroize, Zeroizing};
 
-// 独立于手机解锁凭据。端点和密钥写在同一条记录里，防止手改档案后误用旧密钥。
-fn target() -> Vec<u16> {
-    "RealConnect/AI/default\0".encode_utf16().collect()
+// 独立于手机解锁凭据。每个模型档案一条记录，端点和密钥写在一起，防止手改档案后误用旧密钥。
+fn target(id: &str) -> Result<Vec<u16>, String> {
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("模型档案标识无效".into());
+    }
+    Ok(format!("RealConnect/AI/{id}\0").encode_utf16().collect())
 }
 
 const ERROR: &str = "无法访问 Windows 凭据管理器中的 AI 密钥";
 
-pub(super) fn read() -> Result<Option<Zeroizing<String>>, String> {
+pub(super) fn read(id: &str) -> Result<Option<Zeroizing<String>>, String> {
     let mut raw = ptr::null_mut();
     unsafe {
-        if CredReadW(target().as_ptr(), CRED_TYPE_GENERIC, 0, &mut raw) == 0 {
+        if CredReadW(target(id)?.as_ptr(), CRED_TYPE_GENERIC, 0, &mut raw) == 0 {
             return if io::Error::last_os_error().raw_os_error() == Some(ERROR_NOT_FOUND as i32) {
                 Ok(None)
             } else {
@@ -35,8 +43,8 @@ pub(super) fn read() -> Result<Option<Zeroizing<String>>, String> {
     }
 }
 
-pub(super) fn store(value: Option<&str>) -> Result<(), String> {
-    let mut name = target();
+pub(super) fn store(id: &str, value: Option<&str>) -> Result<(), String> {
+    let mut name = target(id)?;
     if let Some(value) = value {
         let mut data = Zeroizing::new(value.as_bytes().to_vec());
         if data.len() > 2560 {

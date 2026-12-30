@@ -43,6 +43,7 @@
 
     <header class="topbar glass">
       <h2 id="devices-title">我的设备</h2>
+      <h2 id="ai-view-title">AI 助手</h2>
       <h2 id="settings-title">设置</h2>
 
       <div class="spacer"></div>
@@ -56,6 +57,13 @@
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <polyline points="22.5 4 22.5 9.5 17 9.5" />
             <path d="M20.3 14.6a8.6 8.6 0 1 1-2-8.3l4.2 3.2" />
+          </svg>
+        </span>
+      </button>
+      <button class="btn ghost icon" id="btn-ai-view" title="AI 助手" aria-label="AI 助手">
+        <span>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M10 3c1 6 2 8 8 9-6 1-7 3-8 9-1-6-2-8-8-9 6-1 7-3 8-9Zm9-1v6m-3-3h6" />
           </svg>
         </span>
       </button>
@@ -100,6 +108,94 @@
           <button class="btn primary" id="btn-add"><span>+ 添加设备</span></button>
           <div class="liquid-action__surface" data-liquid-action="btn-add" hidden></div>
         </div>
+      </div>
+    </main>
+
+    <!-- ======================= AI 助手视图 ======================= -->
+    <main class="view" id="view-ai" aria-labelledby="ai-view-title" hidden>
+      <div class="ai-view">
+        <aside class="ai-sessions" aria-label="会话列表">
+          <div class="ai-sessions-head">
+            <strong>会话</strong>
+            <button class="btn ghost tiny" id="ai-new-session" type="button"><span>新会话</span></button>
+          </div>
+          <ul class="ai-session-list" id="ai-session-list" role="list"></ul>
+          <button class="btn ghost tiny" id="ai-open-models" type="button"><span>模型配置</span></button>
+        </aside>
+        <section class="ai-chat" aria-label="对话">
+          <header class="ai-chat-head">
+            <div class="ai-chat-title">
+              <span class="ai-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 3c1 6 2 8 8 9-6 1-7 3-8 9-1-6-2-8-8-9 6-1 7-3 8-9Zm9-1v6m-3-3h6" /></svg></span>
+              <div>
+                <h2 id="ai-chat-name">新会话</h2>
+                <p id="ai-chat-sub"></p>
+              </div>
+            </div>
+            <span class="ai-badge" id="ai-chat-phase" hidden></span>
+          </header>
+          <div class="ai-messages" id="ai-messages" role="log" aria-live="polite" aria-relevant="additions text"></div>
+          <form class="ai-composer" id="ai-composer" autocomplete="off">
+            <div class="ai-composer__panel">
+              <textarea id="ai-input" rows="2" maxlength="500" spellcheck="false" placeholder="描述要手机做什么，例如：打开微信，找到文件传输助手，输入 123 并发送" aria-label="给 AI 助手的指令" data-glass-skip></textarea>
+              <div class="ai-composer__bar">
+                <div class="ai-composer__controls">
+                  <div class="ai-chip-wrap">
+                    <button type="button" class="ai-chip" id="ai-perm-btn" aria-haspopup="menu" aria-expanded="false" title="助手权限">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-3 8-7 10-4-2-7-5.6-7-10V6l7-3Z" /></svg>
+                      <span id="ai-perm-label">请求批准</span>
+                    </button>
+                    <div class="ai-menu" id="ai-perm-menu" role="menu" hidden>
+                      <button type="button" role="menuitemradio" aria-checked="true" data-perm="ask"><span><strong>请求批准</strong><small>每次操作手机前询问，批准一次只执行一步</small></span></button>
+                      <button type="button" role="menuitemradio" aria-checked="false" data-perm="full"><span><strong>完全控制</strong><small>自动执行普通操作，发送消息前仍会确认</small></span></button>
+                    </div>
+                  </div>
+                  <label class="ai-chip ai-chip--select" title="执行设备">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5" /><path d="M11 18.5h2" /></svg>
+                    <select id="ai-device-select" aria-label="执行设备"></select>
+                  </label>
+                  <label class="ai-chip ai-chip--select" title="模型">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 5.4L20 9l-4.4 3.8L17 19l-5-3-5 3 1.4-6.2L4 9l5.8-.6L12 3Z" /></svg>
+                    <select id="ai-model-select" aria-label="模型"></select>
+                  </label>
+                  <div class="ai-effort" id="ai-effort" title="思考强度">
+                    <span class="ai-effort__label">思考</span>
+                    <input type="range" id="ai-effort-range" min="0" max="5" step="1" aria-label="思考强度" />
+                    <span class="ai-effort__value" id="ai-effort-value">none</span>
+                  </div>
+                </div>
+                <div class="ai-composer__actions">
+                  <span class="ai-context" id="ai-context" title="本次任务的模型调用次数">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /></svg>
+                    <span id="ai-context-text">0/20</span>
+                  </span>
+                  <button type="submit" class="ai-send" id="ai-send" title="发送" aria-label="发送">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+                  </button>
+                  <button type="button" class="ai-send ai-send--stop" id="ai-stop" title="停止任务" aria-label="停止任务" hidden>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" /></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="ai-composer__meta">
+              <div class="ai-quick" id="ai-quick">
+                <button type="button" class="ai-quick__btn" id="ai-quick-btn" aria-haspopup="menu" aria-expanded="false">快捷任务</button>
+                <div class="ai-menu ai-menu--up" id="ai-quick-menu" role="menu" hidden>
+                  <button type="button" role="menuitem" data-shortcut="screen">识别当前页面</button>
+                  <button type="button" role="menuitem" data-shortcut="info">设备概况</button>
+                  <button type="button" role="menuitem" data-shortcut="battery">电池状态</button>
+                  <button type="button" role="menuitem" data-shortcut="storage">剩余容量</button>
+                  <button type="button" role="menuitem" data-shortcut="readDark">查询深色模式</button>
+                  <button type="button" role="menuitem" data-shortcut="lowBattery" data-requires-control>低电量时打开设置</button>
+                  <button type="button" role="menuitem" data-shortcut="wechat" data-requires-control>检查微信通知</button>
+                  <button type="button" role="menuitem" data-shortcut="darkOn" data-requires-control>开启深色模式</button>
+                  <button type="button" role="menuitem" data-shortcut="darkOff" data-requires-control>关闭深色模式</button>
+                </div>
+              </div>
+              <small id="ai-composer-note"></small>
+            </div>
+          </form>
+        </section>
       </div>
     </main>
 
@@ -361,38 +457,52 @@
         <h2 id="ai-config-title">AI 模型</h2>
         <label class="pxswitch"><input id="ai-enabled" type="checkbox" role="switch" /><span class="pxswitch__track"><span class="pxswitch__knob"></span></span>启用模型</label>
       </div>
-      <p class="hint">使用兼容 OpenAI Chat Completions 的服务。远程地址需 HTTPS，本机可用 http://127.0.0.1:11434/v1。</p>
-      <div class="input-field">
-        <label for="ai-base">API 基础地址 · Base URL</label>
-        <glass-input><input id="ai-base" type="url" maxlength="600" required placeholder="https://example.com/v1" spellcheck="false" autocomplete="off" /></glass-input>
-      </div>
-      <div class="input-field">
-        <label for="ai-model">模型 ID</label>
-        <glass-input><input id="ai-model" maxlength="160" required spellcheck="false" placeholder="填写服务商或本机模型的完整名称" autocomplete="off" /></glass-input>
-      </div>
-      <label class="glass-select">思考模式
-        <select id="ai-reasoning" aria-label="思考模式">
-          <div class="glass-options">
-            <option value="">默认（不发送参数）</option>
-            <option value="none">关闭</option>
-            <option value="low">低</option>
-            <option value="medium">中</option>
-            <option value="high">高</option>
+      <div class="ai-profile-layout">
+        <aside class="ai-profile-side" aria-label="模型档案">
+          <ul class="ai-profile-list" id="ai-profile-list" role="list"></ul>
+          <button type="button" class="btn ghost tiny" id="ai-profile-new"><span>+ 新建模型</span></button>
+        </aside>
+        <div class="ai-profile-form">
+          <p class="hint">使用兼容 OpenAI Chat Completions 的服务。远程地址需 HTTPS，本机可用 http://127.0.0.1:11434/v1。</p>
+          <div class="input-field">
+            <label for="ai-name">名称</label>
+            <glass-input><input id="ai-name" maxlength="60" required spellcheck="false" placeholder="例如：日常模型" autocomplete="off" /></glass-input>
           </div>
-        </select>
-      </label>
-      <div class="input-field" data-glass-skip>
-        <label for="ai-key">API Key</label>
-        <glass-input><input id="ai-key" type="password" autocomplete="new-password" maxlength="2048" spellcheck="false" placeholder="本机服务可留空" /></glass-input>
+          <div class="input-field">
+            <label for="ai-base">API 基础地址 · Base URL</label>
+            <glass-input><input id="ai-base" type="url" maxlength="600" required placeholder="https://example.com/v1" spellcheck="false" autocomplete="off" /></glass-input>
+          </div>
+          <div class="input-field">
+            <label for="ai-model">模型 ID</label>
+            <glass-input><input id="ai-model" maxlength="160" required spellcheck="false" placeholder="填写服务商或本机模型的完整名称" autocomplete="off" /></glass-input>
+          </div>
+          <div class="input-field" data-glass-skip>
+            <label for="ai-key">API Key</label>
+            <glass-input><input id="ai-key" type="password" autocomplete="new-password" maxlength="2048" spellcheck="false" placeholder="本机服务可留空" /></glass-input>
+          </div>
+          <p class="hint" id="ai-key-note"></p>
+          <label class="glass-select">默认思考强度
+            <select id="ai-reasoning" aria-label="默认思考强度">
+              <div class="glass-options">
+                <option value="none">none · 不思考</option>
+                <option value="low">low · 低</option>
+                <option value="medium">medium · 中</option>
+                <option value="high">high · 高</option>
+                <option value="xhigh">xhigh · 超高</option>
+                <option value="max">max · 最大</option>
+              </div>
+            </select>
+          </label>
+          <div class="ai-box">
+            <div class="ai-row"><strong>模型能力</strong><span id="ai-capabilities"></span></div>
+            <p class="hint">先保存并启用，再测试。测试仅使用虚拟指令和合成图片，可能产生少量费用。多步任务需要识图和结构化操作能力。</p>
+            <p id="ai-endpoint" class="ai-destination"></p>
+          </div>
+          <p class="ai-message" id="ai-config-message" role="status"></p>
+        </div>
       </div>
-      <p class="hint" id="ai-key-note"></p>
-      <div class="ai-box">
-        <div class="ai-row"><strong>模型能力</strong><span id="ai-capabilities"></span></div>
-        <p class="hint">先保存并启用，再测试。测试仅使用虚拟指令和合成图片，可能产生少量费用。多步任务需要识图和结构化操作能力。</p>
-        <p id="ai-endpoint" class="ai-destination"></p>
-      </div>
-      <p class="ai-message" id="ai-config-message" role="status"></p>
       <div class="dlg-actions">
+        <button type="button" class="btn ghost danger" id="ai-profile-delete"><span>删除档案</span></button>
         <button type="button" class="btn ghost danger" id="ai-forget"><span>清除密钥</span></button>
         <button type="button" class="btn ghost" id="ai-probe"><span>测试能力</span></button>
         <div class="spacer"></div>
@@ -400,81 +510,6 @@
         <button type="submit" class="btn primary" id="ai-save"><span>保存</span></button>
       </div>
     </form>
-  </dialog>
-
-  <dialog id="dlg-ai" aria-labelledby="ai-title">
-    <div class="ai-panel">
-      <div class="device-dialog-head">
-        <div class="ai-row ai-heading">
-          <span class="ai-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 3c1 6 2 8 8 9-6 1-7 3-8 9-1-6-2-8-8-9 6-1 7-3 8-9Zm9-1v6m-3-3h6"/></svg></span>
-          <div><h2 id="ai-title">AI 助手</h2><p id="ai-device"></p></div>
-        </div>
-        <div class="actions">
-          <button type="button" class="btn ghost tiny" id="ai-configure"><span>模型配置</span></button>
-          <button type="button" class="btn ghost tiny" id="ai-close"><span>关闭</span></button>
-        </div>
-      </div>
-      <div class="ai-body">
-        <div id="ai-compose">
-          <div class="ai-row ai-split">
-            <label for="ai-goal">告诉助手你想做什么</label>
-            <span class="ai-badge" id="ai-model-state"></span>
-          </div>
-          <textarea id="ai-goal" maxlength="500" autocomplete="off" spellcheck="false" rows="3" placeholder="例如，打开微信，找到文件传输助手，输入 123 并发送。" data-glass-skip></textarea>
-          <div class="ai-row ai-split ai-subtitle"><strong>快捷任务</strong><small id="ai-shortcut-note"></small></div>
-          <div class="actions ai-shortcuts" id="ai-shortcuts">
-            <button class="btn ghost tiny" data-shortcut="screen"><span>识别当前页面</span></button>
-            <button class="btn ghost tiny" data-shortcut="info"><span>设备概况</span></button>
-            <button class="btn ghost tiny" data-shortcut="battery"><span>电池状态</span></button>
-            <button class="btn ghost tiny" data-shortcut="storage"><span>剩余容量</span></button>
-            <button class="btn ghost tiny" data-shortcut="readDark"><span>查询深色模式</span></button>
-            <button class="btn ghost tiny" data-shortcut="lowBattery" data-requires-control><span>低电量时打开设置</span></button>
-            <button class="btn ghost tiny" data-shortcut="wechat" data-requires-control><span>检查微信通知</span></button>
-            <button class="btn ghost tiny" data-shortcut="darkOn" data-requires-control><span>开启深色模式</span></button>
-            <button class="btn ghost tiny" data-shortcut="darkOff" data-requires-control><span>关闭深色模式</span></button>
-          </div>
-          <div class="ai-row ai-split ai-permission">
-            <div>
-              <strong id="ai-permission-title">助手权限</strong>
-              <small id="ai-permission-note" role="status"></small>
-            </div>
-            <div class="segmented" id="ai-permission" role="radiogroup" aria-labelledby="ai-permission-title" aria-describedby="ai-permission-note">
-              <label><input type="radio" name="ai-permission" id="ai-ask" checked /><span>请求批准</span></label>
-              <label><input type="radio" name="ai-permission" id="ai-full-control" /><span>完全控制</span></label>
-            </div>
-          </div>
-          <div class="ai-box">
-            <p class="ai-destination" id="ai-target"></p>
-            <p class="hint" id="ai-help"></p>
-          </div>
-        </div>
-        <section id="ai-run" hidden>
-          <div class="ai-row ai-split"><strong id="ai-task"></strong><span id="ai-phase" class="ai-badge"></span></div>
-          <p class="ai-destination" id="ai-bound"></p>
-          <ol id="ai-history"></ol>
-          <div class="ai-box" id="ai-result" role="status" aria-live="polite"></div>
-          <section class="ai-box" id="ai-review" hidden>
-            <div class="ai-row ai-split"><strong id="ai-question"></strong><small id="ai-expiry"></small></div>
-            <p id="ai-detail"></p>
-            <img id="ai-preview" alt="本次操作预览，按回车或点击可切换大小" role="button" tabindex="0" aria-expanded="false" data-glass-skip hidden />
-            <div class="actions" id="ai-choices"></div>
-          </section>
-          <p class="ai-destination" id="ai-usage"></p>
-        </section>
-        <p id="ai-error" role="alert" class="ai-message"></p>
-      </div>
-      <div class="ai-row ai-split ai-footer">
-        <small id="ai-footnote">主屏 · 单设备 · 随时接管</small>
-        <div class="actions">
-          <button class="btn ghost" id="ai-pause" hidden><span>暂停</span></button>
-          <button class="btn ghost" id="ai-resume" hidden><span>继续</span></button>
-          <button class="btn ghost" id="ai-take" hidden><span>我来接管</span></button>
-          <button class="btn danger" id="ai-stop" hidden><span>停止</span></button>
-          <button class="btn ghost" id="ai-again" hidden><span>新任务</span></button>
-          <button class="btn primary" id="ai-go"><span>开始任务</span></button>
-        </div>
-      </div>
-    </div>
   </dialog>
 
   <dialog id="dlg-preferences" aria-labelledby="preferences-title">

@@ -780,6 +780,7 @@ function render() {
   else renderDeck();
   if ($("dlg-detail").open) renderDetail();
   if (library && !library.files && !library.busy) renderLibrary();
+  if (typeof aiAssistant !== "undefined") aiAssistant.sync();
 }
 
 /* ============================ 数据刷新 ============================ */
@@ -1247,19 +1248,25 @@ function unmountFluted() {
 }
 
 /* ============================ 设置页 ============================ */
-const currentView = () => ($("view-settings").hidden ? "main" : "settings");
+const currentView = () => ($("view-ai") && !$("view-ai").hidden ? "ai" : $("view-settings").hidden ? "main" : "settings");
 
-/** 在两个视图之间切换（设置是独立页面，不是弹窗） */
+/** 在设备、AI 助手和设置视图之间切换（均为独立页面，不是弹窗） */
 function showView(name) {
   const isSettings = name === "settings";
-  $("view-main").hidden = isSettings;
+  const isAi = name === "ai";
+  $("view-main").hidden = isSettings || isAi;
   $("view-settings").hidden = !isSettings;
+  $("view-ai").hidden = !isAi;
   $("btn-settings").classList.toggle("is-active", isSettings);
+  $("btn-ai-view").classList.toggle("is-active", isAi);
   if (isSettings) {
     unmountFluted();
     renderStatus();
     const logEl = $("log");
     logEl.scrollTop = logEl.scrollHeight;
+  } else if (isAi) {
+    unmountFluted();
+    aiAssistant.onShow();
   } else {
     mountFluted();
     renderDeck();

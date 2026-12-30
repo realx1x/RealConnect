@@ -10,6 +10,24 @@ use zeroize::Zeroizing;
 
 static CONFIG_LOCK: Mutex<()> = Mutex::new(());
 
+pub(crate) const EFFORTS: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
+
+pub(crate) fn valid_effort(value: &str) -> bool {
+    EFFORTS.contains(&value)
+}
+
+// 思考强度越高响应越慢，按档位放宽单次请求超时；none 保持 20 秒。
+fn effort_timeout(effort: &str) -> u64 {
+    match effort {
+        "low" => 60,
+        "medium" => 90,
+        "high" => 120,
+        "xhigh" => 180,
+        "max" => 240,
+        _ => 20,
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Format {
@@ -21,9 +39,12 @@ pub enum Format {
     Prompt,
 }
 
+/// 一个可选的模型档案。密钥单独保存在 Windows 凭据管理器 RealConnect/AI/<id>。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Config {
+    pub id: String,
+    pub name: String,
     pub enabled: bool,
     pub base_url: String,
     pub model: String,
@@ -31,17 +52,40 @@ pub struct Config {
     pub vision: bool,
     pub vision_tools: bool,
     pub revision: String,
-    /// 空字符串表示不发送参数，由服务商决定；否则为 none / low / medium / high。
-    #[serde(default)]
+    /// 默认思考强度：none / low / medium / high / xhigh / max。
     pub reasoning_effort: String,
+}
+
+impl Config {
+    fn effort(&self) -> &str {
+        if valid_effort(&self.reasoning_effort) {
+            &self.reasoning_effort
+        } else {
+            "none"
+        }
+    }
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PublicConfig {
-    config: Config,
+pub struct PublicProfile {
+    id: String,
+    name: String,
+    enabled: bool,
+    base_url: String,
+    model: String,
+    format: Format,
+    vision: bool,
+    vision_tools: bool,
+    revision: String,
+    reasoning_effort: String,
     has_key: bool,
     local: bool,
+}
+
+#[derive(Serialize)]
+pub struct ProfilesView {
+    profiles: Vec<PublicProfile>,
 }
 
 fn local(url: &Url) -> bool {
@@ -81,12 +125,18 @@ fn normalize(base: &str) -> Result<String, String> {
     Ok(base.to_string())
 }
 
-fn get(app: &AppHandle) -> Config {
-    app.state::<AppState>().store.lock().unwrap().ai.clone()
+fn all(app: &AppHandle) -> Vec<Config> {
+    app.state::<AppState>().store.lock().unwrap().ai_profiles.clone()
+}
+
+fn find_by_revision(app: &AppHandle, revision: &str) -> Option<Config> {
+    all(app)
+        .into_iter()
+        .find(|p| !revision.is_empty() && p.revision == revision)
 }
 
 fn secret(config: &Config) -> Result<Option<Zeroizing<String>>, String> {
-    let Some(data) = credential::read()? else {
+    let Some(data) = credential::read(&config.id)? else {
         return Ok(None);
     };
     Ok(data
@@ -95,44 +145,85 @@ fn secret(config: &Config) -> Result<Option<Zeroizing<String>>, String> {
         .map(|(_, key)| Zeroizing::new(key.to_owned())))
 }
 
-fn public(config: Config) -> Result<PublicConfig, String> {
+fn public(config: Config) -> Result<PublicProfile, String> {
     let local = Url::parse(&config.base_url).is_ok_and(|u| local(&u));
     let has_key = !config.base_url.is_empty() && secret(&config)?.is_some();
-    Ok(PublicConfig {
-        config,
+    let effort = config.effort().to_owned();
+    Ok(PublicProfile {
+        id: config.id,
+        name: config.name,
+        enabled: config.enabled,
+        base_url: config.base_url,
+        model: config.model,
+        format: config.format,
+        vision: config.vision,
+        vision_tools: config.vision_tools,
+        revision: config.revision,
+        reasoning_effort: effort,
         has_key,
         local,
     })
 }
 
-#[tauri::command(async)]
-pub fn ai_get_config(app: AppHandle) -> Result<PublicConfig, String> {
-    let _guard = CONFIG_LOCK.lock().unwrap();
-    public(get(&app))
+fn view(app: &AppHandle) -> Result<ProfilesView, String> {
+    let mut profiles = Vec::new();
+    for config in all(app) {
+        profiles.push(public(config)?);
+    }
+    Ok(ProfilesView { profiles })
 }
 
 #[tauri::command(async)]
-pub fn ai_save_config(
+pub fn ai_list_profiles(app: AppHandle) -> Result<ProfilesView, String> {
+    let _guard = CONFIG_LOCK.lock().unwrap();
+    view(&app)
+}
+
+#[tauri::command(async)]
+pub fn ai_save_profile(
     app: AppHandle,
+    id: Option<String>,
+    name: String,
     base_url: String,
     model: String,
     enabled: bool,
     key: Option<String>,
-    reasoning_effort: Option<String>,
-) -> Result<PublicConfig, String> {
+    reasoning_effort: String,
+) -> Result<ProfilesView, String> {
     let key = key.map(Zeroizing::new);
     let base_url = normalize(&base_url)?;
+    let name = name.trim().to_string();
+    if name.is_empty() || name.chars().count() > 60 || name.chars().any(char::is_control) {
+        return Err("请填写 1 至 60 个字符的模型名称".into());
+    }
     let model = model.trim().to_string();
     if model.is_empty() || model.len() > 160 || model.chars().any(char::is_control) {
         return Err("请填写服务商提供的模型 ID".into());
     }
-    let reasoning_effort = reasoning_effort.unwrap_or_default().trim().to_ascii_lowercase();
-    if !matches!(reasoning_effort.as_str(), "" | "none" | "low" | "medium" | "high") {
-        return Err("思考模式参数无效".into());
+    let effort = reasoning_effort.trim().to_ascii_lowercase();
+    let effort = if effort.is_empty() {
+        "none".to_string()
+    } else {
+        effort
+    };
+    if !valid_effort(&effort) {
+        return Err("思考强度只能是 none、low、medium、high、xhigh 或 max".into());
     }
     let _guard = CONFIG_LOCK.lock().unwrap();
-    let old = get(&app);
-    let before = credential::read()?;
+    let existing = match &id {
+        Some(id) => Some(
+            all(&app)
+                .into_iter()
+                .find(|p| &p.id == id)
+                .ok_or("模型档案不存在")?,
+        ),
+        None => None,
+    };
+    let id = existing
+        .as_ref()
+        .map(|p| p.id.clone())
+        .unwrap_or_else(super::id);
+    let before = credential::read(&id)?;
     let after = if let Some(key) = key.as_ref() {
         if key.is_empty() || !key.bytes().all(|b| b.is_ascii_graphic()) {
             return Err("API Key 不能包含空格、换行或非英文字符".into());
@@ -150,48 +241,74 @@ pub fn ai_save_config(
         return Err("远端模型需要 API Key。切换地址后请重新输入密钥".into());
     }
     let mut next = Config {
+        id: id.clone(),
+        name,
         base_url,
         model,
         enabled,
-        reasoning_effort,
+        reasoning_effort: effort,
         revision: super::id(),
         ..Default::default()
     };
-    if next.base_url == old.base_url && next.model == old.model && before == after {
-        next.format = old.format;
-        next.vision = old.vision;
-        next.vision_tools = old.vision_tools;
+    if let Some(old) = &existing {
+        // 仅改名或调整思考强度时保留已测出的能力。
+        if next.base_url == old.base_url && next.model == old.model && before == after {
+            next.format = old.format;
+            next.vision = old.vision;
+            next.vision_tools = old.vision_tools;
+        }
     }
     super::interrupt(&app, None, "模型配置已变化，请重新开始");
     if before != after {
-        credential::store(after.as_ref().map(|v| v.as_str()))?;
+        credential::store(&id, after.as_ref().map(|v| v.as_str()))?;
     }
     if let Err(e) = change_store(&app, |store| {
-        store.ai = next.clone();
+        if let Some(slot) = store.ai_profiles.iter_mut().find(|p| p.id == id) {
+            *slot = next.clone();
+        } else {
+            store.ai_profiles.push(next.clone());
+        }
         Ok(())
     }) {
         if before != after {
-            credential::store(before.as_ref().map(|v| v.as_str()))?;
+            let _ = credential::store(&id, before.as_ref().map(|v| v.as_str()));
         }
         return Err(e);
     }
-    public(next)
+    view(&app)
 }
 
 #[tauri::command(async)]
-pub fn ai_forget_key(app: AppHandle) -> Result<PublicConfig, String> {
+pub fn ai_delete_profile(app: AppHandle, id: String) -> Result<ProfilesView, String> {
     let _guard = CONFIG_LOCK.lock().unwrap();
-    super::interrupt(&app, None, "AI 密钥已清除");
-    credential::store(None)?;
+    super::interrupt(&app, None, "模型配置已变化，请重新开始");
+    credential::store(&id, None)?;
     change_store(&app, |store| {
-        store.ai.enabled = false;
-        store.ai.format = Format::Untested;
-        store.ai.vision = false;
-        store.ai.vision_tools = false;
-        store.ai.revision = super::id();
+        store.ai_profiles.retain(|p| p.id != id);
         Ok(())
     })?;
-    public(get(&app))
+    view(&app)
+}
+
+#[tauri::command(async)]
+pub fn ai_forget_key(app: AppHandle, id: String) -> Result<ProfilesView, String> {
+    let _guard = CONFIG_LOCK.lock().unwrap();
+    super::interrupt(&app, None, "AI 密钥已清除");
+    credential::store(&id, None)?;
+    change_store(&app, |store| {
+        let profile = store
+            .ai_profiles
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or("模型档案不存在")?;
+        profile.enabled = false;
+        profile.format = Format::Untested;
+        profile.vision = false;
+        profile.vision_tools = false;
+        profile.revision = super::id();
+        Ok(())
+    })?;
+    view(&app)
 }
 
 pub(super) struct Provider {
@@ -208,15 +325,25 @@ pub(super) struct Reply {
 const UNSUPPORTED: &str = "模型拒绝了输入格式，请核对模型 ID、协议和图片支持";
 
 impl Provider {
-    pub fn load(app: &AppHandle, revision: &str) -> Result<Self, String> {
+    /// revision 定位模型档案；effort 为本次会话的思考强度覆盖（空表示使用档案默认值）。
+    pub fn load(app: &AppHandle, revision: &str, effort: Option<&str>) -> Result<Self, String> {
         let _guard = CONFIG_LOCK.lock().unwrap();
-        let config = get(app);
-        if !config.enabled || config.revision.is_empty() || config.revision != revision {
-            return Err("AI 模型未启用或配置已变更，请重新打开助手".into());
+        let mut config = find_by_revision(app, revision)
+            .ok_or("AI 模型未启用或配置已变更，请重新选择模型")?;
+        if !config.enabled {
+            return Err("AI 模型未启用，请在模型配置中启用".into());
         }
         if normalize(&config.base_url)? != config.base_url {
             return Err("请重新保存 AI 模型地址".into());
         }
+        if let Some(e) = effort.map(str::trim).filter(|e| !e.is_empty()) {
+            if !valid_effort(e) {
+                return Err("思考强度参数无效".into());
+            }
+            config.reasoning_effort = e.to_owned();
+        }
+        let normalized = config.effort().to_owned();
+        config.reasoning_effort = normalized;
         let key = secret(&config)?;
         let local = Url::parse(&config.base_url).is_ok_and(|u| local(&u));
         if !local && key.is_none() {
@@ -227,13 +354,7 @@ impl Provider {
         if rustls::crypto::CryptoProvider::get_default().is_none() {
             let _ = rustls::crypto::ring::default_provider().install_default();
         }
-        // 思考模式响应更慢，按档位放宽单次请求超时；关闭或默认仍为 20 秒。
-        let seconds = match config.reasoning_effort.as_str() {
-            "low" => 60,
-            "medium" => 90,
-            "high" => 120,
-            _ => 20,
-        };
+        let seconds = effort_timeout(&config.reasoning_effort);
         let mut builder = Client::builder()
             .redirect(redirect::Policy::none())
             .connect_timeout(Duration::from_secs(8))
@@ -276,9 +397,7 @@ impl Provider {
             "model":self.config.model, "stream":false,
             "messages":[{"role":"system","content":system},{"role":"user","content":content}]
         });
-        if !self.config.reasoning_effort.is_empty() {
-            payload["reasoning_effort"] = json!(self.config.reasoning_effort);
-        }
+        payload["reasoning_effort"] = json!(self.config.reasoning_effort);
         if format == Format::Json {
             payload["response_format"] = json!({"type":"json_object"});
         } else if format == Format::Tools {
@@ -407,10 +526,10 @@ fn strip_thinking(text: &str) -> String {
 }
 
 #[tauri::command]
-pub async fn ai_probe(app: AppHandle, revision: String) -> Result<PublicConfig, String> {
+pub async fn ai_probe(app: AppHandle, revision: String) -> Result<ProfilesView, String> {
     crate::device_query(move || {
-        let ai = Provider::load(&app, &revision)?;
-        let changed = || get(&app).revision != revision;
+        let ai = Provider::load(&app, &revision, None)?;
+        let changed = || !all(&app).iter().any(|p| p.revision == revision);
         let mut format=Format::Text;
         for mode in [Format::Tools,Format::Json,Format::Prompt] {
             match ai.request(policy::PROMPT,"只查当前电量",None,mode,false,&changed) {
@@ -440,13 +559,18 @@ pub async fn ai_probe(app: AppHandle, revision: String) -> Result<PublicConfig, 
         if changed() { return Err("配置已变化，请重新测试".into()); }
         super::interrupt(&app, None, "模型能力已刷新，请重新开始");
         change_store(&app, |store| {
-            store.ai.format = format;
-            store.ai.vision = vision;
-            store.ai.vision_tools = vision_tools;
-            store.ai.revision = super::id();
+            let profile = store
+                .ai_profiles
+                .iter_mut()
+                .find(|p| p.revision == revision)
+                .ok_or("模型档案已变化")?;
+            profile.format = format;
+            profile.vision = vision;
+            profile.vision_tools = vision_tools;
+            profile.revision = super::id();
             Ok(())
         })?;
-        public(get(&app))
+        view(&app)
     }).await
 }
 
@@ -481,5 +605,20 @@ mod tests {
         let config: Config =
             serde_json::from_str("{\"reasoningEffort\":\"high\"}").unwrap();
         assert_eq!(config.reasoning_effort, "high");
+    }
+
+    #[test]
+    fn effort_levels_validate_and_scale_timeout() {
+        for e in ["none", "low", "medium", "high", "xhigh", "max"] {
+            assert!(valid_effort(e));
+        }
+        assert!(!valid_effort(""));
+        assert!(!valid_effort("ultra"));
+        assert_eq!(effort_timeout("none"), 20);
+        assert_eq!(effort_timeout("low"), 60);
+        assert_eq!(effort_timeout("medium"), 90);
+        assert_eq!(effort_timeout("high"), 120);
+        assert_eq!(effort_timeout("xhigh"), 180);
+        assert_eq!(effort_timeout("max"), 240);
     }
 }

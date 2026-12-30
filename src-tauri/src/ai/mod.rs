@@ -47,6 +47,9 @@ pub struct Request {
     goal: String,
     shortcut: Option<Shortcut>,
     revision: String,
+    /// 本次会话的思考强度覆盖：none / low / medium / high / xhigh / max；空值使用模型档案默认。
+    #[serde(default)]
+    reasoning_effort: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -348,6 +351,12 @@ pub fn ai_set_permission(
 #[tauri::command(async)]
 pub fn ai_start(app: AppHandle, mut request: Request) -> Result<Status> {
     request.goal = request.goal.trim().to_owned();
+    if let Some(effort) = request.reasoning_effort.as_deref().map(str::trim) {
+        if !effort.is_empty() && !provider::valid_effort(effort) {
+            return Err("思考强度只能是 none、low、medium、high、xhigh 或 max".into());
+        }
+        request.reasoning_effort = (!effort.is_empty()).then(|| effort.to_owned());
+    }
     if matches!(request.shortcut, Some(Shortcut::Screen)) {
         request.goal = "现在手机在什么页面？请根据画面说明当前应用、具体页面和可见的主要内容，只查看，不操作。".into();
     } else if request.shortcut.is_none() {

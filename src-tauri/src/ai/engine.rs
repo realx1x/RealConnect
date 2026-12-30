@@ -71,7 +71,11 @@ impl Worker {
     }
     fn load_provider(&mut self) -> Result<()> {
         if self.provider.is_none() {
-            let provider = Provider::load(&self.app, &self.request.revision)?;
+            let provider = Provider::load(
+                &self.app,
+                &self.request.revision,
+                self.request.reasoning_effort.as_deref(),
+            )?;
             if provider.config.format == Format::Untested {
                 return Err("请先在「AI 模型」中测试能力".into());
             }

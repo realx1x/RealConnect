@@ -115,8 +115,11 @@ pub struct Store {
     pub settings: Settings,
     #[serde(default)]
     pub devices: Vec<Device>,
+    /// 旧版单模型配置，仅在读取旧档案时迁移到 ai_profiles，迁移后不再写出。
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub ai: serde_json::Value,
     #[serde(default)]
-    pub ai: crate::ai::Config,
+    pub ai_profiles: Vec<crate::ai::Config>,
 }
 
 /// adb 当前真实连接到的设备

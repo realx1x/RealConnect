@@ -1,8 +1,11 @@
-// 任务状态由 Rust 维护。进度事件只更新当前任务，心跳同时用于补齐丢失的事件。
-const phoneAssistant = (() => {
-  let config, device, task, shortcut, starting = false, configuring = false, savingPermission = false;
-  let heartbeat, ticking = false, reviewId, expires, sending = false, opening = 0;
-  const shortcuts = {
+// AI 助手：会话 + 聊天框视图。会话保存在 localStorage（仅文字，不保存截图）。
+// 模型档案（多个）由 Rust 保存；密钥在 Windows 凭据管理器。
+const aiAssistant = (() => {
+  const STORAGE_KEY = "rc.ai.sessions";
+  const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
+  const EFFORT_TEXT = { none: "关闭", low: "低", medium: "中", high: "高", xhigh: "超高", max: "最大" };
+  const MAX_CALLS = 20;
+  const SHORTCUTS = {
     screen: "现在手机在什么页面？请根据画面说明当前应用、具体页面和可见的主要内容，只查看，不操作。",
     info: "查看手机型号、Android 版本、电量和存储。",
     battery: "查询当前电量、充电状态和电池温度。",
@@ -13,254 +16,144 @@ const phoneAssistant = (() => {
     darkOn: "开启深色模式。",
     darkOff: "关闭深色模式。",
   };
-  const phases = {
+  const PHASES = {
     checking: "正在核实", reading: "读取中", model: "等待模型", waiting: "等待确认", review: "复核中",
     acting: "操作中", paused: "已暂停", complete: "已核实", advice: "仅供参考", failed: "未完成",
     interpreted: "已解读", visual_done: "模型已完成", partial: "请手动核实", stopped: "已停止", taken: "已接管",
   };
-  const active = () => starting || savingPermission || Boolean(task && !task.terminal);
-  const readOnly = () => /(?:^|\s)(?:-n|--no-control|--display-id|--new-display|--otg|--video-source)(?:=|\s|$)/.test(device.options.extraArgs) ||
-    S.snap.appWindows.some(([id]) => id === device.id);
-  const text = (id, value) => { $(id).textContent = value; };
-  const error = (e) => text("ai-error", typeof e === "string" ? e : "操作未完成，请重新打开 AI 助手。");
-  const ready = () => config?.config.enabled && config.config.format !== "untested";
-  const visual = () => Boolean(ready() && config.config.vision);
-  const useModel = () => Boolean(ready() && (!shortcut || (shortcut === "screen" && visual())));
-  const capabilities = () => {
-    const c = config?.config;
-    if (!c || c.format === "untested") return "待测试";
-    const base = c.format === "text" ? "只读解读和建议" : c.format === "tools" ? "文本 · 工具调用" : "文本 · 结构化任务";
-    const effort = { none: "思考关闭", low: "思考低", medium: "思考中", high: "思考高" }[c.reasoningEffort];
-    const suffix = effort ? ` · ${effort}` : "";
-    if (!c.vision) return base + " · 未确认识图" + suffix;
-    return (c.format === "text" ? "截图解读" : c.visionTools ? "截图解读 · 视觉工具调用" : "截图解读 · 结构化操作") + suffix;
+
+  let profiles = [];
+  let sessions = loadSessions();
+  let currentId = null;
+  let task = null;            // 运行中任务的后端状态
+  let taskSession = null;     // 运行中任务所属会话 id
+  let pendingShortcut = null; // 通过快捷菜单选择的本地任务
+  let starting = false;
+  let ticking = false;
+  let timer = null;
+  let reviewId = null;
+  let expires = 0;
+  let sending = false;
+  let savingPermission = false;
+  let configuring = false;
+  let editing = null;         // 配置对话框中的模型档案副本
+
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  const errorText = (e) => typeof e === "string" ? e : (e?.message || "操作未完成，请重试");
+
+  /* ============================ 会话存储 ============================ */
+  function loadSessions() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+      if (!Array.isArray(raw)) return [];
+      return raw.filter(s => s && typeof s.id === "string").map(s => ({
+        id: s.id,
+        title: typeof s.title === "string" && s.title ? s.title : "新会话",
+        deviceId: typeof s.deviceId === "string" ? s.deviceId : "",
+        profileId: typeof s.profileId === "string" ? s.profileId : "",
+        effort: EFFORTS.includes(s.effort) ? s.effort : "",
+        createdAt: Number(s.createdAt) || Date.now(),
+        updatedAt: Number(s.updatedAt) || Date.now(),
+        messages: Array.isArray(s.messages)
+          ? s.messages.filter(m => m && (m.role === "user" || m.role === "assistant") && typeof m.text === "string")
+            .map(m => ({ role: m.role, text: m.text, phase: typeof m.phase === "string" ? m.phase : "", meta: typeof m.meta === "string" ? m.meta : "" }))
+          : [],
+      }));
+    } catch { return []; }
+  }
+  function saveSessions() {
+    try {
+      sessions.sort((a, b) => b.updatedAt - a.updatedAt);
+      while (sessions.length > 30) sessions.pop();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+    } catch { /* 存储失败不影响当前会话 */ }
+  }
+  const current = () => sessions.find(s => s.id === currentId) || null;
+  function newSession(patch = {}) {
+    const now = Date.now();
+    const s = { id: uid(), title: "新会话", deviceId: "", profileId: "", effort: "", createdAt: now, updatedAt: now, messages: [], ...patch };
+    sessions.unshift(s);
+    currentId = s.id;
+    saveSessions();
+    return s;
+  }
+  function removeSession(id) {
+    if (task && taskSession === id) return;
+    sessions = sessions.filter(s => s.id !== id);
+    if (currentId === id) currentId = sessions[0]?.id || null;
+    saveSessions();
+  }
+
+  /* ============================ 模型与设备 ============================ */
+  const devices = () => (S.snap?.devices || []);
+  const deviceOf = (session) => devices().find(d => d.id === session?.deviceId) || null;
+  const profileOf = (session) => profiles.find(p => p.id === session?.profileId) || null;
+  const ready = (p) => Boolean(p && p.enabled && p.format !== "untested");
+  const visual = (p) => Boolean(ready(p) && p.vision);
+  const effortOf = (session) => {
+    if (session && EFFORTS.includes(session.effort)) return session.effort;
+    const p = profileOf(session);
+    return p && EFFORTS.includes(p.reasoningEffort) ? p.reasoningEffort : "none";
   };
-  const message = (value, failed = false) => {
-    text("ai-config-message", value);
-    $("ai-config-message").toggleAttribute("data-error", failed);
-  };
-  function configButtons() {
-    const c = config?.config;
-    const dirty = !c || $("ai-base").value.trim() !== c.baseUrl || $("ai-model").value.trim() !== c.model ||
-      $("ai-key").value !== "" || $("ai-enabled").checked !== c.enabled ||
-      $("ai-reasoning").value !== (c.reasoningEffort || "");
-    $("ai-probe").disabled = configuring || dirty || !c?.enabled;
-    $("ai-save").disabled = configuring;
-    $("ai-forget").disabled = configuring || !config?.hasKey;
-    for (const id of ["ai-base", "ai-key", "ai-model", "ai-enabled", "ai-config-close"]) $(id).disabled = configuring;
-    const address = $("ai-base").value.trim().replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
-    text("ai-endpoint", address ? `请求目标  ${address}/chat/completions` : "");
-    text("ai-capabilities", dirty ? "修改后需保存" : capabilities());
-    text("ai-key-note", config?.hasKey
-      ? "密钥保存在当前账户的 Windows 凭据管理器。留空保留当前密钥，更换地址需重新输入。"
-      : "密钥仅保存到当前账户的 Windows 凭据管理器，不进入设备档案。");
+  const deviceReadOnly = (dev) => !dev || /(?:^|\s)(?:-n|--no-control|--display-id|--new-display|--otg|--video-source)(?:=|\s|$)/.test(dev.options?.extraArgs || "") ||
+    (S.snap?.appWindows || []).some(([id]) => id === dev.id);
+  const active = () => starting || Boolean(task && !task.terminal);
+
+  function capabilityText(p) {
+    if (!p || p.format === "untested") return "待测试";
+    const base = p.format === "text" ? "只读解读和建议" : p.format === "tools" ? "文本 · 工具调用" : "文本 · 结构化任务";
+    const suffix = ` · 思考 ${EFFORT_TEXT[p.reasoningEffort] || p.reasoningEffort}`;
+    if (!p.vision) return base + " · 未确认识图" + suffix;
+    return (p.format === "text" ? "截图解读" : p.visionTools ? "截图解读 · 视觉工具调用" : "截图解读 · 结构化操作") + suffix;
   }
-  function fillConfig(result) {
-    config = result;
-    $("ai-base").value = result.config.baseUrl;
-    $("ai-model").value = result.config.model;
-    $("ai-reasoning").value = result.config.reasoningEffort || "";
-    $("ai-key").value = "";
-    $("ai-key").placeholder = result.hasKey ? "已保存 · 留空保留原密钥" : "本机服务可留空";
-    $("ai-enabled").checked = result.config.enabled;
-    configButtons();
+
+  async function loadProfiles() {
+    try { profiles = (await invoke("ai_list_profiles")).profiles || []; }
+    catch { profiles = []; }
   }
-  async function configCommand(name, args, pending, success) {
-    if (configuring) return;
-    configuring = true;
-    configButtons();
-    message(pending);
-    try {
-      fillConfig(await invoke(name, args));
-      message(typeof success === "function" ? success() : success);
-    } catch (e) {
-      message(typeof e === "string" ? e : "操作失败，请检查配置。", true);
-    } finally {
-      configuring = false;
-      configButtons();
-    }
-  }
-  async function configure() {
-    if (active() || $("dlg-ai-config").open) return;
-    $("dlg-ai-config").showModal();
-    await configCommand("ai_get_config", {}, "正在读取配置…", "");
-  }
-  function bindConfig() {
-    $("btn-ai-config").onclick = $("ai-configure").onclick = configure;
-    $("dlg-ai-config").oncancel = e => { if (configuring) e.preventDefault(); };
-    $("dlg-ai-config").onclose = () => {
-      $("ai-key").value = "";
-      if ($("dlg-ai").open && !task) updateCompose();
-    };
-    $("ai-config-close").onclick = () => $("dlg-ai-config").close();
-    $("form-ai-config").oninput = () => { message(""); configButtons(); };
-    $("form-ai-config").onsubmit = async event => {
-      event.preventDefault();
-      const key = $("ai-key").value.trim() || null;
-      const args = { baseUrl: $("ai-base").value.trim(), model: $("ai-model").value.trim(),
-        enabled: $("ai-enabled").checked, key, reasoningEffort: $("ai-reasoning").value };
-      $("ai-key").value = "";
-      await configCommand("ai_save_config", args, "正在保存…", () =>
-        !config.config.enabled ? "已保存，模型处于关闭状态。" : ready() ? "配置已保存。" : "配置已保存，请点击「测试能力」。");
-    };
-    $("ai-probe").onclick = () => configCommand("ai_probe", { revision: config.config.revision },
-      "正在测试工具调用、结构化任务和图片输入，最多 4 次请求…", () => `测试完成 · ${capabilities()}`);
-    $("ai-forget").onclick = async () => {
-      if (await confirmAction({title: "清除 AI 密钥？", message: "将移除本机 AI 密钥并停用模型，保留地址和模型 ID。", confirmText: "清除"})) {
-        await configCommand("ai_forget_key", {}, "正在清除…", "已清除密钥并停用模型。");
+
+  /* ============================ 会话列表 ============================ */
+  function renderSessionList() {
+    const list = $("ai-session-list");
+    if (!list) return;
+    const ordered = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
+    list.replaceChildren(...ordered.map(s => {
+      const li = document.createElement("li");
+      li.className = "ai-session" + (s.id === currentId ? " is-active" : "");
+      const pick = document.createElement("button");
+      pick.type = "button";
+      pick.className = "ai-session__pick";
+      const running = task && !task.terminal && taskSession === s.id;
+      const dev = devices().find(d => d.id === s.deviceId);
+      const p = profiles.find(x => x.id === s.profileId);
+      pick.innerHTML = `<strong>${esc(s.title)}</strong><small>${esc(dev?.name || "未选择设备")} · ${esc(p?.name || "未选择模型")}</small>`;
+      if (running) {
+        const dot = document.createElement("i");
+        dot.className = "ai-session__live";
+        dot.title = "任务进行中";
+        pick.append(dot);
       }
-    };
+      pick.onclick = () => { if (s.id === currentId) return; currentId = s.id; saveSessions(); renderAll(); };
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "ai-session__del";
+      del.title = "删除会话";
+      del.setAttribute("aria-label", `删除会话 ${s.title}`);
+      del.textContent = "×";
+      del.disabled = Boolean(running);
+      del.onclick = async (event) => {
+        event.stopPropagation();
+        if (running) return;
+        if (s.messages.length && !(await confirmAction({ title: "删除会话？", message: `将移除「${s.title}」的本地对话记录。`, confirmText: "删除" }))) return;
+        removeSession(s.id);
+        renderAll();
+      };
+      li.append(pick, del);
+      return li;
+    }));
   }
-  function updateCompose() {
-    const c = config?.config;
-    const offline = !useModel();
-    const screen = shortcut === "screen";
-    const locked = readOnly();
-    const full = Boolean(device.aiFullControl);
-    if (!savingPermission) {
-      $("ai-ask").checked = !full;
-      $("ai-full-control").checked = full;
-    }
-    $("ai-ask").disabled = $("ai-close").disabled = $("ai-configure").disabled = active();
-    $("ai-full-control").disabled = active() || locked;
-    const readOnlyNote = "当前连接仅允许查看";
-    text("ai-permission-note", savingPermission ? "正在保存…" : locked ? readOnlyNote :
-      full ? "自动操作，发送消息前仍会确认" : "每次操作手机前请求批准 · 按设备保存");
-    let blocked = false;
-    for (const el of $("ai-shortcuts").children) {
-      const chosen = el.dataset.shortcut === shortcut;
-      const restricted = el.hasAttribute("data-requires-control") && locked;
-      el.disabled = active() || restricted;
-      el.title = restricted ? readOnlyNote : "";
-      el.classList.toggle("is-active", chosen);
-      el.setAttribute("aria-pressed", String(chosen));
-      if (chosen && restricted) blocked = true;
-    }
-    $("ai-go").disabled = active() || blocked || !$("ai-goal").value.trim();
-    $("ai-go").querySelector("span").textContent = offline ? "执行本地任务" : screen ? "截图并识别" : "开始任务";
-    text("ai-shortcut-note", visual() ? "识别当前页面使用模型，其余在本机执行" : "在本机执行，不调用模型");
-    text("ai-model-state", !offline ? c.model : "仅本机");
-    text("ai-target", !offline ? `模型地址 ${c.baseUrl}/chat/completions · ${capabilities()}` :
-      screen ? "未启用可识图的模型，仅在本机识别前台应用和可用控件。" :
-      shortcut ? "任务和结果均在本机处理" : "可直接问「现在手机在什么页面？」或选择快捷任务。其他复杂指令需配置并测试模型。");
-    const launch = !shortcut && !locked ? "可输入「打开美团」或指定包名，优先用 ADB 启动。" +
-      (visual() && c.format !== "text" ? "未能确认启动时，会让模型在桌面截图中查找图标。" : "") : "";
-    const scope = offline ? "" : visual() ?
-      (screen ? "仅识别当前页面，不操作手机。" : c.format === "text" ? "当前模型只支持看图解读。" :
-        locked ? "" : "可连续搜索、进入页面和输入文字。发送消息前请核对收件人和正文。") +
-      "视觉任务会自动向以上模型发送主屏截图，无需逐张确认。请留意屏幕隐私。" :
-      "按需向模型发送指令和筛选后的页面摘要。";
-    text("ai-help", `请先解锁手机。${launch}${scope}请勿输入敏感内容。`);
-  }
-  async function savePermission() {
-    const fullControl = $("ai-full-control").checked;
-    if (active() || fullControl === Boolean(device.aiFullControl)) return;
-    savingPermission = true;
-    text("ai-error", "");
-    updateCompose();
-    try {
-      const snap = await invoke("ai_set_permission", { deviceId: device.id, serial: device.serial, fullControl });
-      const saved = snap.devices.find(d => d.id === device.id && d.serial === device.serial);
-      if (!saved) throw "设备档案已变化，请重新打开 AI 助手。";
-      device = saved;
-      await applySnap(snap);
-    } catch (e) {
-      error(e);
-    } finally {
-      savingPermission = false;
-      updateCompose();
-    }
-  }
-  function reset() {
-    clearInterval(heartbeat);
-    task = shortcut = reviewId = null;
-    $("ai-goal").value = "";
-    $("ai-run").hidden = true;
-    $("ai-compose").hidden = false;
-    for (const id of ["ai-pause","ai-resume","ai-stop","ai-take","ai-again","ai-review"]) $(id).hidden = true;
-    $("ai-go").hidden = false;
-    $("ai-close").disabled = $("ai-configure").disabled = false;
-    $("ai-preview").removeAttribute("src");
-    $("ai-history").replaceChildren();
-    $("ai-choices").replaceChildren();
-    for (const id of ["ai-error","ai-result","ai-task","ai-detail","ai-bound"]) text(id, "");
-    text("ai-footnote","主屏 · 单设备 · 随时接管");
-    updateCompose();
-  }
-  async function open(dev) {
-    if ($("dlg-ai").open) return;
-    device = dev;
-    const generation = ++opening;
-    text("ai-device", `${device.name} · ${device.serial}`);
-    config = null;
-    reset();
-    $("dlg-ai").showModal();
-    try {
-      const [saved, running] = await Promise.all([invoke("ai_get_config"), invoke("ai_status")]);
-      if (generation !== opening || !$("dlg-ai").open || starting || task) return;
-      config = saved;
-      if (running && !running.terminal) {
-        if (running.deviceId !== dev.id) {
-          error("另一台设备有活动任务，请回到原设备处理。");
-        } else {
-          text("ai-task", "恢复当前设备的任务");
-          render(running);
-          monitor();
-        }
-      }
-      updateCompose();
-    } catch (e) { error(e); }
-  }
-  function actionButton(label, fn, primary = false) {
-    const el = document.createElement("button");
-    el.type = "button";
-    el.className = `btn ${primary ? "primary" : "ghost"}`;
-    const span = document.createElement("span");
-    span.textContent = label;
-    el.append(span);
-    el.onclick = fn;
-    $("ai-choices").append(el);
-    return el;
-  }
-  async function decide(runId, approvalId, choice) {
-    if (sending || task?.runId !== runId || reviewId !== approvalId) return;
-    sending = true;
-    for (const btn of $("ai-choices").children) btn.disabled = true;
-    try {
-      render(await invoke("ai_decide", { runId, approvalId, choice }));
-    } catch (e) { error(e); }
-    finally { sending = false; }
-  }
-  async function review(runId, item) {
-    if (reviewId === item?.id) return;
-    reviewId = item?.id;
-    const img = $("ai-preview");
-    img.hidden = true;
-    img.setAttribute("aria-expanded", "false");
-    img.removeAttribute("src");
-    $("ai-choices").replaceChildren();
-    $("ai-review").hidden = !item;
-    text("ai-detail", item?.detail || "");
-    text("ai-question", item?.title || "");
-    if (!item) return;
-    expires = Date.now() + 30000;
-    countdown();
-    const options = item.choices.map((choice, i) => actionButton(choice, () => decide(runId, item.id, i), true));
-    actionButton("拒绝", () => decide(runId, item.id, null));
-    if (!item.image) return;
-    for (const button of options) button.disabled = true;
-    try {
-      const data = await invoke("ai_preview", { runId, approvalId: item.id });
-      if (reviewId !== item.id) return;
-      img.src = `data:image/png;base64,${data}`;
-      await img.decode();
-      if (reviewId !== item.id) return;
-      img.hidden = false;
-      if (!sending) for (const button of options) button.disabled = false;
-      reveal();
-    } catch (e) { if (reviewId === item.id) error("无法显示预览，本次请求不会执行。"); }
-  }
-  // 只创建固定的排版元素。模型返回的 HTML、链接和图片始终是普通文字。
+
+  /* ============================ 消息渲染 ============================ */
   function replyText(parent, value) {
     let start = 0;
     for (const match of value.matchAll(/`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\s][^*]*?)\*/g)) {
@@ -272,30 +165,15 @@ const phoneAssistant = (() => {
     }
     parent.append(value.slice(start));
   }
-  function renderResult({ phase, summary }) {
-    const result = $("ai-result");
-    const formatted = ["interpreted", "visual_done", "advice"].includes(phase) && summary.includes("\n");
-    result.classList.toggle("ai-reply", formatted);
-    if (!formatted) {
-      result.textContent = summary;
-      return;
-    }
 
+  // 将模型回复的轻量 Markdown 渲染为固定排版元素，不使用 innerHTML。
+  function renderReply(container, text) {
+    const lines = text.replace(/\r\n?/g, "\n").split("\n");
     const content = document.createDocumentFragment();
-    const lines = summary.replace(/\r\n?/g, "\n").split("\n");
-    // 旧版控件摘要会在模型回复前附上本机核实的页面信息，保持原文。
-    const facts = phase === "advice" && lines[0].startsWith("前台应用：")
-      ? lines.indexOf("模型解读（基于控件摘要）") : -1;
-    if (facts > 0) {
-      const info = document.createElement("p");
-      info.textContent = lines.splice(0, facts).join("\n").trim();
-      content.append(info);
-    }
     const caption = document.createElement("div");
     caption.className = "ai-reply-caption";
-    caption.textContent = lines.shift();
+    caption.textContent = lines.shift() || "";
     content.append(caption);
-
     const listItem = /^(\s*)(?:[-+*]\s+|[-+](?=\*\*)|•\s*|(\d{1,5})[.)、](?:\s+|(?=[\u4e00-\u9fff*])))(.+)$/;
     const lists = [];
     for (let i = 0; i < lines.length; i++) {
@@ -304,7 +182,6 @@ const phoneAssistant = (() => {
       const item = lines[i].match(listItem);
       const body = item ? item[3] : line;
       const title = body.match(/^#{1,6}\s+(.+)$/);
-      // “- **分组名**”下有缩进列表时，用分组标题代替多余的一级圆点。
       const group = /^\*\*[^*]+\*\*[:：]?$/.test(body) &&
         (!item || (!item[1] && lines[i + 1]?.match(listItem)?.[1].length > 0));
       if (item && !group && !title) {
@@ -339,140 +216,826 @@ const phoneAssistant = (() => {
         content.append(block);
       }
     }
-    result.replaceChildren(content);
+    container.replaceChildren(content);
   }
-  function reveal() {
-    const body = $("dlg-ai").querySelector(".ai-body");
-    const result = $("ai-result");
-    if (!result.hidden && result.classList.contains("ai-reply")) {
-      body.scrollTop += result.getBoundingClientRect().top - body.getBoundingClientRect().top - 16;
-    } else {
-      body.scrollTop = body.scrollHeight;
-    }
+
+  function usageText(t) {
+    return `${t.actions} 次设备操作 · ${t.calls} 次模型请求 · ${t.images} 张图片 · ${t.tokens ?? "未知"} tokens · ${t.elapsed} 秒`;
   }
-  function render(next) {
-    if (!next || !$("dlg-ai").open || next.deviceId !== device?.id) return;
-    if (task && (task.runId !== next.runId || next.seq < task.seq)) return;
-    const changed = !task || next.seq !== task.seq;
-    task = next;
-    const paused = next.phase === "paused", ended = next.terminal;
-    text("ai-usage", `${next.actions} 次设备操作 · ${next.calls} 次模型请求 · ${next.images} 张图片 · ${next.tokens ?? "未知"} tokens · ${next.elapsed} 秒`);
-    if (!changed) return;
-    text("ai-error", "");
-    $("ai-compose").hidden = $("ai-go").hidden = true;
-    $("ai-run").hidden = false;
-    $("ai-close").disabled = $("ai-configure").disabled = !ended;
-    $("ai-pause").hidden = ended || paused;
-    $("ai-resume").hidden = ended || !paused;
-    $("ai-stop").hidden = $("ai-take").hidden = ended;
-    $("ai-again").hidden = !ended;
-    text("ai-footnote", ended ? "任务结束" : "停止后不再派发新动作");
-    text("ai-phase", phases[next.phase] || next.phase);
-    $("ai-phase").dataset.phase = next.phase;
-    const path = [next.link, next.model || "本地任务",
-      next.viewOnly || readOnly() ? "仅查看" : device.aiFullControl ? "完全控制" : "请求批准"];
-    text("ai-bound", path.filter(Boolean).join(" · "));
-    $("ai-history").replaceChildren(...next.history.slice(0, -1).map(entry => {
-      const row = document.createElement("li");
-      row.textContent = entry;
+
+  function messageNode(m) {
+    const row = document.createElement("article");
+    row.className = `ai-msg ai-msg--${m.role}`;
+    if (m.role === "user") {
+      const bubble = document.createElement("div");
+      bubble.className = "ai-msg__bubble";
+      bubble.textContent = m.text;
+      row.append(bubble);
       return row;
-    }));
-    renderResult(next);
-    $("ai-result").hidden = !!next.approval;
-    review(next.runId, next.approval);
-    if (ended) {
-      clearInterval(heartbeat);
     }
-    reveal();
+    const head = document.createElement("div");
+    head.className = "ai-msg__head";
+    const who = document.createElement("strong");
+    who.textContent = "AI 助手";
+    head.append(who);
+    if (m.phase) {
+      const badge = document.createElement("span");
+      badge.className = "ai-badge";
+      badge.dataset.phase = m.phase;
+      badge.textContent = PHASES[m.phase] || m.phase;
+      head.append(badge);
+    }
+    const body = document.createElement("div");
+    body.className = "ai-msg__body";
+    const formatted = ["interpreted", "visual_done", "advice"].includes(m.phase) && m.text.includes("\n");
+    if (formatted) {
+      body.classList.add("ai-reply");
+      renderReply(body, m.text);
+    } else {
+      body.textContent = m.text;
+    }
+    row.append(head, body);
+    if (m.meta) {
+      const meta = document.createElement("div");
+      meta.className = "ai-msg__meta";
+      meta.textContent = m.meta;
+      row.append(meta);
+    }
+    return row;
   }
+
+  /* ============================ 运行中任务 ============================ */
+  function liveNode() {
+    const card = document.createElement("article");
+    card.className = "ai-msg ai-msg--assistant ai-live";
+    const head = document.createElement("div");
+    head.className = "ai-msg__head";
+    const who = document.createElement("strong");
+    who.textContent = "AI 助手";
+    const phase = document.createElement("span");
+    phase.className = "ai-badge";
+    phase.dataset.phase = task.phase;
+    phase.textContent = PHASES[task.phase] || task.phase;
+    head.append(who, phase);
+    card.append(head);
+
+    const summary = document.createElement("p");
+    summary.className = "ai-live__summary";
+    summary.textContent = task.summary || "";
+    card.append(summary);
+
+    if (task.history?.length > 1) {
+      const ol = document.createElement("ol");
+      ol.className = "ai-live__history";
+      for (const entry of task.history.slice(0, -1).slice(-8)) {
+        const li = document.createElement("li");
+        li.textContent = entry;
+        ol.append(li);
+      }
+      card.append(ol);
+    }
+
+    if (task.approval) {
+      const box = document.createElement("section");
+      box.className = "ai-review";
+      const top = document.createElement("div");
+      top.className = "ai-row ai-split";
+      const q = document.createElement("strong");
+      q.textContent = task.approval.title;
+      const left = document.createElement("small");
+      left.id = "ai-expiry";
+      top.append(q, left);
+      box.append(top);
+      if (task.approval.detail) {
+        const detail = document.createElement("p");
+        detail.className = "ai-review__detail";
+        detail.textContent = task.approval.detail;
+        box.append(detail);
+      }
+      if (task.approval.image) {
+        const img = document.createElement("img");
+        img.id = "ai-preview";
+        img.alt = "本次操作预览，点击可切换大小";
+        img.hidden = true;
+        img.setAttribute("data-glass-skip", "");
+        box.append(img);
+      }
+      const choices = document.createElement("div");
+      choices.className = "actions";
+      choices.id = "ai-choices";
+      box.append(choices);
+      card.append(box);
+    }
+
+    const foot = document.createElement("div");
+    foot.className = "ai-live__foot";
+    const usage = document.createElement("span");
+    usage.className = "ai-msg__meta";
+    usage.textContent = usageText(task);
+    foot.append(usage);
+    const controls = document.createElement("div");
+    controls.className = "actions";
+    const mk = (label, cls, action) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `btn ${cls}`;
+      b.innerHTML = `<span>${label}</span>`;
+      b.onclick = () => control(action);
+      return b;
+    };
+    const paused = task.phase === "paused";
+    if (paused) controls.append(mk("继续", "ghost tiny", "resume"));
+    else controls.append(mk("暂停", "ghost tiny", "pause"));
+    controls.append(mk("我来接管", "ghost tiny", "takeOver"), mk("停止", "danger tiny", "stop"));
+    foot.append(controls);
+    card.append(foot);
+    return card;
+  }
+
+  function review(runId, item) {
+    reviewId = item?.id || null;
+    if (!item) return;
+    expires = Date.now() + 30000;
+    const choices = $("ai-choices");
+    if (!choices) return;
+    choices.replaceChildren();
+    const options = item.choices.map((label, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn primary";
+      b.innerHTML = `<span>${esc(label)}</span>`;
+      b.onclick = () => decide(runId, item.id, i);
+      choices.append(b);
+      return b;
+    });
+    const reject = document.createElement("button");
+    reject.type = "button";
+    reject.className = "btn ghost";
+    reject.innerHTML = "<span>拒绝</span>";
+    reject.onclick = () => decide(runId, item.id, null);
+    choices.append(reject);
+    countdown();
+    const img = $("ai-preview");
+    if (!item.image || !img) return;
+    for (const b of options) b.disabled = true;
+    invoke("ai_preview", { runId, approvalId: item.id }).then(async data => {
+      if (reviewId !== item.id || !$("ai-preview")) return;
+      img.src = `data:image/png;base64,${data}`;
+      await img.decode();
+      if (reviewId !== item.id) return;
+      img.hidden = false;
+      for (const b of options) b.disabled = false;
+      img.onclick = () => {
+        const expanded = img.getAttribute("aria-expanded") !== "true";
+        img.setAttribute("aria-expanded", String(expanded));
+      };
+      scrollChat();
+    }).catch(() => {
+      if (reviewId === item.id) {
+        const note = document.createElement("p");
+        note.className = "ai-message";
+        note.textContent = "无法显示预览，本次请求不会执行。";
+        choices.before(note);
+        for (const b of options) b.disabled = true;
+      }
+    });
+  }
+
   function countdown() {
-    if (reviewId) text("ai-expiry", `${Math.max(0, Math.ceil((expires - Date.now()) / 1000))} 秒内确认`);
+    const el = $("ai-expiry");
+    if (el && reviewId) el.textContent = `${Math.max(0, Math.ceil((expires - Date.now()) / 1000))} 秒内确认`;
   }
-  function monitor() {
-    clearInterval(heartbeat);
+
+  async function decide(runId, approvalId, choice) {
+    if (sending || !task || task.runId !== runId || reviewId !== approvalId) return;
+    sending = true;
+    for (const b of $("ai-choices")?.children || []) b.disabled = true;
+    try { applyStatus(await invoke("ai_decide", { runId, approvalId, choice })); }
+    catch (e) { appendError(current(), errorText(e)); }
+    finally { sending = false; }
+  }
+
+  async function control(action) {
     if (!task || task.terminal) return;
-    heartbeat = setInterval(async () => {
+    try { applyStatus(await invoke("ai_control", { runId: task.runId, action })); }
+    catch (e) { appendError(current(), errorText(e)); }
+  }
+
+  function startTicker() {
+    clearInterval(timer);
+    timer = setInterval(async () => {
       countdown();
-      if (ticking || !task || task.terminal || !$("dlg-ai").open || document.hidden) return;
+      if (ticking || !task || task.terminal) return;
+      if (document.hidden) { control("pause"); return; }
       ticking = true;
       const runId = task.runId;
-      try { render(await invoke("ai_heartbeat", { runId })); }
-      catch (e) { if (task?.runId === runId) error(e); }
+      try {
+        const status = await invoke("ai_heartbeat", { runId });
+        if (task && task.runId === runId) applyStatus(status);
+      } catch { /* 任务失效由下一次状态刷新处理 */ }
       finally { ticking = false; }
     }, 1000);
   }
-  async function start() {
-    if (active() || $("ai-go").disabled) return;
-    starting = true;
-    const request = { deviceId: device.id, goal: $("ai-goal").value.trim(), shortcut: shortcut || null,
-      revision: useModel() ? config.config.revision : "" };
-    updateCompose();
-    text("ai-error", "");
-    text("ai-task", request.goal);
-    try {
-      const first = await invoke("ai_start", { request });
-      render(first);
-      monitor();
-      if (document.hidden) await control("pause");
-    } catch (e) {
-      error(e);
-    } finally {
-      starting = false;
-      if (!task) updateCompose();
+
+  function applyStatus(status) {
+    if (!status) return;
+    const changed = !task || task.runId !== status.runId || status.seq !== task.seq;
+    if (!task || task.runId !== status.runId || status.seq >= task.seq) task = status;
+    if (status.terminal) { finalize(status); return; }
+    if (taskSession === null) taskSession = currentId;
+    // 心跳与进度事件常重复同一 seq，只在内容变化时重建消息区（避免重复加载预览图）。
+    if (!changed) { updateContext(); return; }
+    reviewId = null;
+    renderChat();
+    renderSessionList();
+    updateContext();
+    updateComposerState();
+  }
+
+  function finalize(status) {
+    const session = sessions.find(s => s.id === taskSession) || current();
+    if (session) {
+      session.messages.push({ role: "assistant", text: status.summary, phase: status.phase, meta: usageText(status) });
+      session.updatedAt = Date.now();
+      saveSessions();
+    }
+    task = null;
+    taskSession = null;
+    reviewId = null;
+    expires = 0;
+    clearInterval(timer);
+    renderAll();
+  }
+
+  function appendError(session, text) {
+    if (!session) return;
+    session.messages.push({ role: "assistant", text, phase: "failed", meta: "" });
+    session.updatedAt = Date.now();
+    saveSessions();
+    renderChat();
+  }
+
+  function updateContext() {
+    const text = $("ai-context-text");
+    if (!text) return;
+    const calls = task && !task.terminal ? task.calls : 0;
+    text.textContent = `${calls}/${MAX_CALLS}`;
+    $("ai-context")?.classList.toggle("is-busy", Boolean(task && !task.terminal));
+  }
+
+  /* ============================ 渲染 ============================ */
+  function scrollChat() {
+    const box = $("ai-messages");
+    if (box) box.scrollTop = box.scrollHeight;
+  }
+
+  function renderChat() {
+    const box = $("ai-messages");
+    if (!box) return;
+    const session = current();
+    const name = $("ai-chat-name");
+    const sub = $("ai-chat-sub");
+    const phaseEl = $("ai-chat-phase");
+    if (name) name.textContent = session?.title || "新会话";
+    if (sub) {
+      const dev = deviceOf(session);
+      const p = profileOf(session);
+      sub.textContent = session
+        ? `${dev ? dev.name : "未选择设备"} · ${p ? `${p.name}（${p.model}）` : "未选择模型"} · 思考 ${EFFORT_TEXT[effortOf(session)] || "关闭"}`
+        : "";
+    }
+    const running = task && !task.terminal && taskSession === (session?.id ?? currentId);
+    if (phaseEl) {
+      phaseEl.hidden = !running;
+      if (running) { phaseEl.dataset.phase = task.phase; phaseEl.textContent = PHASES[task.phase] || task.phase; }
+    }
+    const nodes = [];
+    if (session) {
+      for (const m of session.messages) nodes.push(messageNode(m));
+    }
+    if (running) nodes.push(liveNode());
+    if (!nodes.length) {
+      const empty = document.createElement("div");
+      empty.className = "ai-empty";
+      empty.innerHTML = `<strong>开始一段新对话</strong><p>选择执行设备和模型，在下方描述手机要完成的任务。多步任务需要已通过「测试能力」的识图模型；本地快捷任务无需模型。</p>`;
+      nodes.push(empty);
+    }
+    box.replaceChildren(...nodes);
+    scrollChat();
+    if (running && task.approval) review(task.runId, task.approval);
+    else { reviewId = null; expires = 0; }
+  }
+
+  function renderAll() {
+    renderSessionList();
+    renderChat();
+    refreshComposer();
+  }
+
+  /* ============================ Composer ============================ */
+  function fillDeviceSelect(session) {
+    const select = $("ai-device-select");
+    if (!select) return;
+    const list = devices();
+    select.replaceChildren(...(list.length
+      ? list.map(d => new Option(`${d.name} · ${d.serial}`, d.id))
+      : [new Option("未添加设备", "")]));
+    if (session) {
+      if (!list.some(d => d.id === session.deviceId)) {
+        session.deviceId = list[0]?.id || "";
+        saveSessions();
+      }
+      select.value = session.deviceId;
+    }
+    select.disabled = active() || !list.length;
+  }
+
+  function fillModelSelect(session) {
+    const select = $("ai-model-select");
+    if (!select) return;
+    const options = profiles.map(p => new Option(`${p.name} · ${p.model}${p.enabled ? "" : "（未启用）"}`, p.id));
+    if (!options.length) options.push(new Option("未配置模型", ""));
+    select.replaceChildren(...options);
+    if (session) {
+      const usable = profiles.find(p => p.id === session.profileId) || profiles.find(p => p.enabled) || profiles[0] || null;
+      const nextId = usable?.id || "";
+      if (session.profileId !== nextId) { session.profileId = nextId; saveSessions(); }
+      select.value = nextId;
+    }
+    select.disabled = active();
+  }
+
+  function fillEffort(session) {
+    const range = $("ai-effort-range");
+    const label = $("ai-effort-value");
+    if (!range || !label) return;
+    const effort = effortOf(session);
+    const index = Math.max(0, EFFORTS.indexOf(effort));
+    range.value = String(index);
+    range.disabled = active();
+    const isDefault = !session?.effort;
+    label.textContent = `${EFFORT_TEXT[effort]}${isDefault ? "（默认）" : ""}`;
+    range.title = EFFORTS.map((e, i) => `${i + 1}. ${e}（${EFFORT_TEXT[e]}）`).join("\n");
+  }
+
+  function fillPermission(session) {
+    const dev = deviceOf(session);
+    const full = Boolean(dev?.aiFullControl);
+    const label = $("ai-perm-label");
+    const btn = $("ai-perm-btn");
+    if (label) label.textContent = full ? "完全控制" : "请求批准";
+    if (btn) {
+      btn.disabled = active() || !dev || savingPermission;
+      btn.classList.toggle("is-full", full);
+    }
+    for (const item of $("ai-perm-menu")?.children || []) {
+      item.setAttribute("aria-checked", String((item.dataset.perm === "full") === full));
     }
   }
-  async function control(action) {
-    if (!task || task.terminal) return;
-    try { render(await invoke("ai_control", { runId: task.runId, action })); }
-    catch (e) { error(e); }
+
+  function refreshComposer() {
+    if (!$("ai-composer")) return;
+    let session = current();
+    if (!session) session = newSession();
+    fillDeviceSelect(session);
+    fillModelSelect(session);
+    fillEffort(session);
+    fillPermission(session);
+    const p = profileOf(session);
+    const note = $("ai-composer-note");
+    if (note) {
+      if (!p) note.textContent = "未配置模型：仅本地快捷任务和「打开应用」可用。点击左侧「模型配置」添加模型。";
+      else if (!ready(p)) note.textContent = `模型「${p.name}」尚未通过测试，请在模型配置中点击「测试能力」。`;
+      else note.textContent = `${capabilityText(p)} · ${p.baseUrl}/chat/completions · 视觉任务会自动发送主屏截图，请留意屏幕隐私。`;
+    }
+    const dev = deviceOf(session);
+    const locked = deviceReadOnly(dev);
+    if ($("ai-effort")) $("ai-effort").classList.toggle("is-disabled", active());
+    updateComposerState();
+    updateContext();
+    renderSessionHeader(session);
   }
-  function bind() {
-    bindConfig();
-    const img = $("ai-preview");
-    img.onclick = () => {
-      const expanded = img.getAttribute("aria-expanded") !== "true";
-      img.setAttribute("aria-expanded", String(expanded));
-      if (expanded) img.scrollIntoView({ block: "start" });
-      else reveal();
+
+  function renderSessionHeader(session) {
+    const name = $("ai-chat-name");
+    const sub = $("ai-chat-sub");
+    if (name) name.textContent = session?.title || "新会话";
+    if (sub && session) {
+      const dev = deviceOf(session);
+      const p = profileOf(session);
+      sub.textContent = `${dev ? dev.name : "未选择设备"} · ${p ? `${p.name}（${p.model}）` : "未选择模型"} · 思考 ${EFFORT_TEXT[effortOf(session)] || "关闭"}`;
+    }
+  }
+
+  function updateComposerState() {
+    const input = $("ai-input");
+    const send = $("ai-send");
+    const stop = $("ai-stop");
+    if (!input || !send || !stop) return;
+    const running = active();
+    input.disabled = running;
+    send.hidden = running;
+    stop.hidden = !running;
+    const session = current();
+    const dev = deviceOf(session);
+    send.disabled = running || !input.value.trim() || !dev;
+    stop.disabled = !task || task.terminal || starting;
+  }
+
+  /* ============================ 发送任务 ============================ */
+  async function submit() {
+    if (active()) return;
+    const input = $("ai-input");
+    const goal = input.value.trim();
+    if (!goal) return;
+    let session = current();
+    if (!session) session = newSession();
+    const dev = deviceOf(session);
+    if (!dev) { appendError(session, "请先添加并选择执行设备。"); return; }
+    const shortcut = pendingShortcut;
+    const p = profileOf(session);
+    const useModel = ready(p) && (!shortcut || (shortcut === "screen" && visual(p)));
+    const revision = useModel ? p.revision : "";
+    const request = {
+      deviceId: dev.id, goal, shortcut: shortcut || null, revision,
+      reasoningEffort: session.effort || null,
     };
-    img.onkeydown = e => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        img.click();
+    if (session.title === "新会话") session.title = goal.length > 24 ? `${goal.slice(0, 24)}…` : goal;
+    session.messages.push({ role: "user", text: goal, phase: "", meta: "" });
+    session.updatedAt = Date.now();
+    saveSessions();
+    input.value = "";
+    pendingShortcut = null;
+    starting = true;
+    renderAll();
+    try {
+      const first = await invoke("ai_start", { request });
+      task = first;
+      taskSession = session.id;
+      reviewId = null;
+      startTicker();
+      renderAll();
+    } catch (e) {
+      starting = false;
+      appendError(session, errorText(e));
+      renderAll();
+      return;
+    }
+    starting = false;
+    updateComposerState();
+  }
+
+  /* ============================ 模型配置对话框 ============================ */
+  function message(text, failed = false) {
+    const el = $("ai-config-message");
+    if (!el) return;
+    el.textContent = text;
+    el.toggleAttribute("data-error", failed);
+  }
+
+  function blankProfile() {
+    return { id: null, name: "", baseUrl: "", model: "", enabled: true, reasoningEffort: "none", hasKey: false, local: false, format: "untested", vision: false, visionTools: false, revision: "" };
+  }
+
+  function fromProfile(p) {
+    return p ? { id: p.id, name: p.name, baseUrl: p.baseUrl, model: p.model, enabled: p.enabled, reasoningEffort: p.reasoningEffort || "none", hasKey: p.hasKey, local: p.local, format: p.format, vision: p.vision, visionTools: p.visionTools, revision: p.revision } : blankProfile();
+  }
+
+  function collect() {
+    return {
+      name: $("ai-name").value.trim(),
+      baseUrl: $("ai-base").value.trim(),
+      model: $("ai-model").value.trim(),
+      enabled: $("ai-enabled").checked,
+      reasoningEffort: $("ai-reasoning").value || "none",
+    };
+  }
+
+  function isDirty() {
+    if (!editing) return false;
+    if ($("ai-key").value.trim() !== "") return true;
+    const f = collect();
+    return f.name !== (editing.name || "") || f.baseUrl !== (editing.baseUrl || "") || f.model !== (editing.model || "") ||
+      f.enabled !== Boolean(editing.enabled) || f.reasoningEffort !== (editing.reasoningEffort || "none");
+  }
+
+  function renderProfileList() {
+    const list = $("ai-profile-list");
+    if (!list) return;
+    list.replaceChildren(...profiles.map(p => {
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ai-profile" + (editing?.id === p.id ? " is-active" : "");
+      b.innerHTML = `<strong>${esc(p.name)}</strong><small>${esc(p.model)}${p.enabled ? "" : " · 未启用"}</small>`;
+      b.onclick = async () => {
+        if (editing?.id === p.id) return;
+        if (isDirty() && !(await confirmAction({ title: "放弃未保存的修改？", message: "切换模型档案会丢弃当前未保存的编辑。", confirmText: "放弃" }))) return;
+        editing = fromProfile(p);
+        renderProfileList();
+        fillProfileForm();
+        message("");
+      };
+      li.append(b);
+      list.append(li);
+    }));
+    if (!profiles.length) {
+      const li = document.createElement("li");
+      li.className = "ai-profile-empty";
+      li.textContent = "还没有模型档案";
+      list.append(li);
+    }
+  }
+
+  function configButtons() {
+    if (!editing) return;
+    const dirty = isDirty();
+    const saved = Boolean(editing.id);
+    $("ai-probe").disabled = configuring || !saved || dirty || !editing.enabled;
+    $("ai-save").disabled = configuring;
+    $("ai-profile-delete").disabled = configuring || !saved;
+    $("ai-forget").disabled = configuring || !editing.hasKey;
+    for (const id of ["ai-name", "ai-base", "ai-model", "ai-key", "ai-enabled", "ai-reasoning", "ai-config-close", "ai-profile-new"]) $(id).disabled = configuring;
+    const address = $("ai-base").value.trim().replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
+    $("ai-endpoint").textContent = address ? `请求目标  ${address}/chat/completions` : "";
+    $("ai-capabilities").textContent = dirty ? "修改后需保存" : capabilityText(editing);
+    $("ai-key-note").textContent = editing.hasKey
+      ? "密钥保存在当前账户的 Windows 凭据管理器。留空保留当前密钥，更换地址需重新输入。"
+      : "密钥仅保存到当前账户的 Windows 凭据管理器，不进入设备档案导出。";
+  }
+
+  function fillProfileForm() {
+    if (!editing) return;
+    $("ai-name").value = editing.name || "";
+    $("ai-base").value = editing.baseUrl || "";
+    $("ai-model").value = editing.model || "";
+    $("ai-reasoning").value = editing.reasoningEffort || "none";
+    $("ai-enabled").checked = Boolean(editing.enabled);
+    $("ai-key").value = "";
+    $("ai-key").placeholder = editing.hasKey ? "已保存 · 留空保留原密钥" : "本机服务可留空";
+    configButtons();
+  }
+
+  async function openConfig(profileId = null) {
+    if ($("dlg-ai-config").open) return;
+    await loadProfiles();
+    const chosen = profiles.find(p => p.id === profileId) || profiles.find(p => p.id === current()?.profileId) || profiles[0] || null;
+    editing = fromProfile(chosen);
+    message("");
+    renderProfileList();
+    fillProfileForm();
+    $("dlg-ai-config").showModal();
+  }
+
+  function bindConfig() {
+    const dialog = $("dlg-ai-config");
+    $("btn-ai-config").onclick = () => openConfig();
+    $("ai-open-models").onclick = () => openConfig();
+    $("ai-config-close").onclick = () => dialog.close();
+    dialog.oncancel = e => { if (configuring) e.preventDefault(); };
+    dialog.onclose = () => { $("ai-key").value = ""; refreshComposer(); };
+    $("form-ai-config").oninput = () => { message(""); configButtons(); };
+    $("ai-profile-new").onclick = () => {
+      editing = blankProfile();
+      renderProfileList();
+      fillProfileForm();
+      message("");
+      $("ai-name").focus();
+    };
+    $("form-ai-config").onsubmit = async (event) => {
+      event.preventDefault();
+      if (configuring || !editing) return;
+      const before = new Set(profiles.map(p => p.id));
+      const form = collect();
+      const key = $("ai-key").value.trim() || null;
+      $("ai-key").value = "";
+      configuring = true;
+      configButtons();
+      message("正在保存…");
+      try {
+        const result = await invoke("ai_save_profile", {
+          id: editing.id || null, name: form.name, baseUrl: form.baseUrl, model: form.model,
+          enabled: form.enabled, key, reasoningEffort: form.reasoningEffort,
+        });
+        profiles = result.profiles || [];
+        const saved = profiles.find(p => !before.has(p.id)) || profiles.find(p => p.id === editing.id) || profiles[0] || null;
+        editing = fromProfile(saved);
+        renderProfileList();
+        fillProfileForm();
+        message(editing.enabled ? (editing.format === "untested" ? "配置已保存，请点击「测试能力」。" : "配置已保存。") : "配置已保存，模型处于关闭状态。");
+        refreshComposer();
+      } catch (e) {
+        message(errorText(e), true);
+      } finally {
+        configuring = false;
+        configButtons();
       }
     };
-    $("ai-permission").onchange = savePermission;
-    $("ai-shortcuts").onclick = e => {
-      const key = e.target.closest("[data-shortcut]")?.dataset.shortcut;
-      if (!key || active()) return;
-      shortcut = key;
-      $("ai-goal").value = shortcuts[key];
-      text("ai-error", "");
-      updateCompose();
+    $("ai-probe").onclick = async () => {
+      if (configuring || !editing?.id) return;
+      configuring = true;
+      configButtons();
+      message("正在测试工具调用、结构化任务和图片输入，最多 4 次请求…");
+      try {
+        const result = await invoke("ai_probe", { revision: editing.revision });
+        profiles = result.profiles || [];
+        editing = fromProfile(profiles.find(p => p.id === editing.id) || null);
+        renderProfileList();
+        fillProfileForm();
+        message(`测试完成 · ${capabilityText(editing)}`);
+        refreshComposer();
+      } catch (e) {
+        message(errorText(e), true);
+      } finally {
+        configuring = false;
+        configButtons();
+      }
     };
-    $("ai-goal").oninput = () => { shortcut = null; updateCompose(); };
-    $("ai-go").onclick = start;
-    $("ai-again").onclick = reset;
-    $("ai-pause").onclick = () => control("pause");
-    $("ai-resume").onclick = () => control("resume");
-    $("ai-take").onclick = () => control("takeOver");
+    $("ai-forget").onclick = async () => {
+      if (configuring || !editing?.id || !editing.hasKey) return;
+      if (!(await confirmAction({ title: "清除 AI 密钥？", message: `将移除「${editing.name}」的本机密钥并停用该模型。`, confirmText: "清除" }))) return;
+      configuring = true;
+      configButtons();
+      message("正在清除…");
+      try {
+        const result = await invoke("ai_forget_key", { id: editing.id });
+        profiles = result.profiles || [];
+        editing = fromProfile(profiles.find(p => p.id === editing.id) || null);
+        renderProfileList();
+        fillProfileForm();
+        message("已清除密钥并停用模型。");
+        refreshComposer();
+      } catch (e) {
+        message(errorText(e), true);
+      } finally {
+        configuring = false;
+        configButtons();
+      }
+    };
+    $("ai-profile-delete").onclick = async () => {
+      if (configuring || !editing?.id) return;
+      if (!(await confirmAction({ title: "删除模型档案？", message: `将移除「${editing.name}」及其本机保存的密钥。`, confirmText: "删除" }))) return;
+      configuring = true;
+      configButtons();
+      message("正在删除…");
+      try {
+        const result = await invoke("ai_delete_profile", { id: editing.id });
+        profiles = result.profiles || [];
+        editing = fromProfile(profiles[0] || null);
+        renderProfileList();
+        fillProfileForm();
+        message("已删除模型档案。");
+        refreshComposer();
+      } catch (e) {
+        message(errorText(e), true);
+      } finally {
+        configuring = false;
+        configButtons();
+      }
+    };
+  }
+
+  /* ============================ 权限与事件绑定 ============================ */
+  async function setPermission(full) {
+    const session = current();
+    const dev = deviceOf(session);
+    if (!dev || savingPermission || active()) return;
+    savingPermission = true;
+    refreshComposer();
+    try {
+      const snap = await invoke("ai_set_permission", { deviceId: dev.id, serial: dev.serial, fullControl: full });
+      await applySnap(snap);
+      report(full ? `「${dev.name}」已切换为完全控制` : `「${dev.name}」已切换为请求批准`);
+    } catch (e) {
+      report(errorText(e), "warn");
+    } finally {
+      savingPermission = false;
+      refreshComposer();
+    }
+  }
+
+  function closeMenus() {
+    for (const id of ["ai-perm-menu", "ai-quick-menu"]) {
+      const menu = $(id);
+      if (menu && !menu.hidden) {
+        menu.hidden = true;
+        $(id === "ai-perm-menu" ? "ai-perm-btn" : "ai-quick-btn")?.setAttribute("aria-expanded", "false");
+      }
+    }
+  }
+
+  function bind() {
+    bindConfig();
+    const input = $("ai-input");
+    $("btn-ai-view").onclick = () => {
+      if (currentView() === "ai") showView("main");
+      else open();
+    };
+    $("ai-new-session").onclick = () => {
+      if (active()) return;
+      const dev = deviceOf(current());
+      newSession(dev ? { deviceId: dev.id } : {});
+      renderAll();
+      input.focus();
+    };
+    $("ai-device-select").onchange = (e) => {
+      const s = current(); if (!s) return;
+      s.deviceId = e.target.value; s.updatedAt = Date.now(); saveSessions();
+      refreshComposer(); renderSessionList();
+    };
+    $("ai-model-select").onchange = (e) => {
+      const s = current(); if (!s) return;
+      s.profileId = e.target.value; s.updatedAt = Date.now(); saveSessions();
+      refreshComposer();
+    };
+    $("ai-effort-range").oninput = (e) => {
+      const s = current(); if (!s) return;
+      s.effort = EFFORTS[Number(e.target.value)] || "none";
+      fillEffort(s); renderSessionHeader(s);
+    };
+    $("ai-effort-range").onchange = () => saveSessions();
+    $("ai-perm-btn").onclick = (e) => {
+      e.stopPropagation();
+      const menu = $("ai-perm-menu");
+      const open = menu.hidden;
+      closeMenus();
+      menu.hidden = !open;
+      $("ai-perm-btn").setAttribute("aria-expanded", String(open));
+    };
+    $("ai-perm-menu").onclick = (e) => {
+      const item = e.target.closest("[data-perm]");
+      if (!item) return;
+      closeMenus();
+      setPermission(item.dataset.perm === "full");
+    };
+    $("ai-quick-btn").onclick = (e) => {
+      e.stopPropagation();
+      const menu = $("ai-quick-menu");
+      const open = menu.hidden;
+      closeMenus();
+      menu.hidden = !open;
+      $("ai-quick-btn").setAttribute("aria-expanded", String(open));
+      const dev = deviceOf(current());
+      const locked = deviceReadOnly(dev);
+      for (const item of menu.children) item.disabled = Boolean(item.hasAttribute("data-requires-control") && locked);
+    };
+    $("ai-quick-menu").onclick = (e) => {
+      const item = e.target.closest("[data-shortcut]");
+      if (!item || item.disabled) return;
+      const key = item.dataset.shortcut;
+      pendingShortcut = key;
+      input.value = SHORTCUTS[key] || "";
+      closeMenus();
+      updateComposerState();
+      input.focus();
+    };
+    document.addEventListener("click", closeMenus);
+    input.oninput = () => { pendingShortcut = null; updateComposerState(); };
+    input.onkeydown = (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        submit();
+      }
+    };
+    $("ai-composer").onsubmit = (e) => { e.preventDefault(); submit(); };
     $("ai-stop").onclick = () => control("stop");
-    $("ai-close").onclick = () => { if (!active()) $("dlg-ai").close(); };
-    $("dlg-ai").oncancel = e => {
-      if (active()) { e.preventDefault(); control("pause"); }
-    };
-    $("dlg-ai").onclose = () => {
-      opening++;
-      if (active()) control("stop");
-      reset();
-      device = null;
-    };
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden && active()) control("pause");
+      if (document.hidden && task && !task.terminal) control("pause");
     });
     listen("ai-progress", event => {
-      if (task && task.runId === event.payload.runId) render(event.payload);
-    }).catch(() => { /* 心跳仍会同步完整状态。 */ });
+      if (task && event.payload?.runId === task.runId) applyStatus(event.payload);
+    }).catch(() => { /* 心跳仍会同步完整状态 */ });
   }
-  return { open, bind, active };
+
+  async function ensureProfiles() {
+    if (!profiles.length) await loadProfiles();
+  }
+
+  function openForDevice(dev) {
+    if ($("dlg-detail").open) closeDetail();
+    showView("ai");
+    const cur = current();
+    if (!cur || cur.messages.length > 0) newSession({ deviceId: dev.id });
+    else { cur.deviceId = dev.id; cur.updatedAt = Date.now(); saveSessions(); }
+    renderAll();
+    $("ai-input")?.focus();
+  }
+
+  function open() {
+    showView("ai");
+    if (!current()) newSession();
+    ensureProfiles().then(() => renderAll());
+    renderAll();
+    $("ai-input")?.focus();
+  }
+
+  // 设备列表、权限或模型能力变化时由 app.js 的 render() 调用。
+  function sync() {
+    if (!$("ai-composer") || $("view-ai").hidden) return;
+    renderSessionList();
+    refreshComposer();
+    if (task && !task.terminal) updateContext();
+  }
+
+  return { bind, open, openForDevice, active, sync, onShow: () => { renderAll(); ensureProfiles().then(() => renderAll()); } };
 })();
