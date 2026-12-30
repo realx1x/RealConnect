@@ -226,7 +226,18 @@ impl Worker {
         }
         let start = Instant::now();
         let stop = || self.check().is_err() || start.elapsed() >= Duration::from_secs(10);
-        let (settings, target) = unlock::ai_target(&self.app, &live, &stop)?;
+        let (settings, target) = match unlock::ai_target(&self.app, &live, &stop) {
+            Ok(value) => value,
+            Err(e) if e == unlock::LOCKED => {
+                // 手机锁屏时按本机保存的自动解锁设置尝试解锁一次，再重新核对连接和身份。
+                self.note("checking", "手机已锁屏，正在按自动解锁设置尝试解锁")?;
+                unlock::unlock_once(&self.app, &live, unlock::Trigger::Ai, &|| self.check().is_err())?;
+                let start = Instant::now();
+                let stop = || self.check().is_err() || start.elapsed() >= Duration::from_secs(10);
+                unlock::ai_target(&self.app, &live, &stop)?
+            }
+            Err(e) => return Err(e),
+        };
         if stop()
             || self.job.transport != target.transport
             || self.target.as_ref().is_some_and(|t| t != &target)

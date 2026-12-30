@@ -21,6 +21,7 @@ const NEW_NODE: &str = "此密码未绑定当前 Tailscale 节点，请核对手
 const NO_PROMPT: &str = "未能确认手机锁屏密码界面，密码未发送";
 const NO_STATE: &str = "无法确认手机当前的锁屏状态";
 const PAUSED: &str = "自动解锁已暂停，请在「设备工具 → 自动解锁」核对并重新保存密码";
+pub(crate) const LOCKED: &str = "手机已锁屏，请手动解锁后重新发起任务";
 
 // 只串行化凭据变更，防止清除或替换后，被较早的解锁请求重新写回。
 static CHANGES: Mutex<()> = Mutex::new(());
@@ -363,7 +364,7 @@ pub(crate) fn ai_target(
         return Err("无法核实当前连接，请使用 USB 或已配对的无线调试".into());
     };
     if state_for(&settings, &target, cancel)? != LockState::Unlocked {
-        return Err("手机已锁屏，请手动解锁后重新发起任务".into());
+        return Err(LOCKED.into());
     }
     Ok((
         settings,
@@ -443,6 +444,7 @@ pub fn lock_once(
 pub enum Trigger {
     Launch,
     Titlebar,
+    Ai,
 }
 
 pub fn unlock_once(
@@ -454,6 +456,7 @@ pub fn unlock_once(
     let no_password = || match trigger {
         Trigger::Launch => Ok(()),
         Trigger::Titlebar => Err("请先在 RealConnect 的「设备工具 → 自动解锁」保存锁屏密码".into()),
+        Trigger::Ai => Err("手机已锁屏，请手动解锁后重新发起任务，或在「设备工具 → 自动解锁」保存锁屏密码".into()),
     };
     let Some(saved) = Credential::read(&device.id)? else {
         return no_password();
