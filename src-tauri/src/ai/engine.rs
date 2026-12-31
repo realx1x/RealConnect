@@ -89,7 +89,6 @@ impl Worker {
             return Ok(plan);
         }
         let screen_shortcut = matches!(self.request.shortcut, Some(Shortcut::Screen));
-        let mut unmatched = None;
         if let Some(shortcut) = &self.request.shortcut {
             if !screen_shortcut || self.request.revision.is_empty() {
                 return Ok(shortcut.plan());
@@ -105,10 +104,8 @@ impl Worker {
                 self.choose_app(&app, matches)?;
                 return Ok(Plan::OpenApp { app });
             }
-            // 候选可能是“微信的朋友圈”等完整目标，不能截取应用名后就报告完成。
-            if !app.contains('的') {
-                unmatched = Some(app);
-            }
+            // 本机没有匹配到这个应用名：不把本地截出的候选交给桌面查找，继续走下面的视觉模型，
+            // 由模型按完整目标决定 open_app 或桌面查找（避免把“打开X看看…”里的长句当应用名）。
         }
         if self.request.revision.is_empty() && policy::screen_question(&self.request.goal) {
             return Ok(Plan::Explain {});
@@ -118,12 +115,6 @@ impl Worker {
         let format = config.format;
         // 看图模型直接接收目标和截图，不经过固定任务分类、菜单词表或控件树。
         if config.vision {
-            if let Some(name) = unmatched {
-                if !self.visual_control() {
-                    return Err(format!("本机未匹配到「{name}」，当前任务无法使用视觉操作。请核对应用名或指定包名。"));
-                }
-                self.find_on_desktop(&name, None, true)?;
-            }
             // 电量、容量、深色模式等简单查询仍走本机读取，不把截图交给模型推理。
             if let Some(plan) = policy::simple_local(&self.request.goal) {
                 return Ok(plan);
